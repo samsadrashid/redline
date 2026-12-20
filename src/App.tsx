@@ -696,11 +696,14 @@ function Welcome({ error, onOpen, onOpenFolder }: { error: string | null; onOpen
       <div className="max-w-md text-center">
         <h1 className="mb-4 flex justify-center"><Logo height={44} /></h1>
         <p className="muted mb-6 text-sm">A calm reader for the Markdown your agents write — and a clear view of what they changed.</p>
-        <div className="flex justify-center gap-2">
-          <Button accent onClick={onOpen} className="h-8 px-3"><FileText size={14} /> Open File…</Button>
-          <Button onClick={onOpenFolder} className="h-8 px-3"><FolderOpen size={14} /> Open Folder…</Button>
+        <div className="welcome-box">
+          <div className="flex justify-center gap-2">
+            <Button accent onClick={onOpen} className="h-8 px-3"><FileText size={14} /> Open File…</Button>
+            <Button onClick={onOpenFolder} className="h-8 px-3"><FolderOpen size={14} /> Open Folder…</Button>
+          </div>
+          <p className="muted mt-4 text-xs">or drop a .md file or a folder anywhere in this window</p>
+          <p className="muted mt-1 text-xs"><code>redline plan.md</code> from a terminal</p>
         </div>
-        <p className="muted mt-4 text-xs">or drop a .md file or a folder anywhere in this window · <code>redline plan.md</code> from a terminal</p>
         {error && <p className="mt-4 text-xs" style={{ color: 'var(--rl-red)' }}>{error}</p>}
       </div>
     </div>

@@ -66,3 +66,13 @@ body {
 .rl-page-no { position: absolute; bottom: 9mm; left: 0; right: 0; text-align: center; font: 9pt var(--rl-font); color: #888; }
 .copy-section { opacity: 0; }
 .group:hover .copy-section { opacity: 1; }
+
+/* Welcome screen: open actions in a centred drop-zone box */
+.welcome-box {
+  margin: 0 auto;
+  padding: 24px 28px;
+  border: 1px dashed var(--rl-border);
+  border-radius: 12px;
+  background: var(--rl-subtle);
+  text-align: center;
+}
