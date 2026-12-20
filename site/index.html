@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Redline: a free, offline Markdown reader for reviewing AI-written docs</title>
+<meta name="description" content="Redline is a free, fast, offline Markdown reader for reviewing AI-written docs. See exactly what changed each time an agent saves a file.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="img/app-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="Redline home">
+      <picture>
+        <source srcset="img/icon-dark.svg" media="(prefers-color-scheme: dark)">
+        <img src="img/icon-light.svg" alt="" width="28" height="28">
+      </picture>
+      <span>Redline</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#cli">CLI</a>
+      <a href="#download" class="btn btn-sm">Download</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap">
+      <h1 class="lockup">
+        <picture>
+          <source srcset="img/lockup-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="img/lockup-light.svg" alt="Redline" width="603" height="228">
+        </picture>
+      </h1>
+      <p class="tagline">A free, fast, offline Markdown reader for reviewing <span class="mark">AI-written docs</span>.</p>
+      <p class="lede">Agents like Claude Code and Cursor constantly write and rewrite plans, specs, PRDs and READMEs. Redline makes those files pleasant to read and, above all, shows you exactly what changed each time an agent saves one.</p>
+      <div class="ctas" id="download">
+        <a class="btn" href="https://github.com/samsadrashid/redline/releases">Download for macOS</a>
+        <a class="btn btn-ghost" href="https://github.com/samsadrashid/redline">View on GitHub</a>
+      </div>
+      <p class="fine">Free forever. No accounts, no servers, no telemetry.</p>
+      <figure class="shot hero-shot">
+        <img src="img/reader.png" width="1600" height="1093" alt="Redline window showing a Markdown document with an outline sidebar on the left and rendered headings, lists and code in the reader.">
+      </figure>
+    </div>
+  </section>
+
+  <section id="features" class="feature">
+    <div class="wrap grid">
+      <div>
+        <p class="eyebrow">See what changed</p>
+        <h2>Every agent save, highlighted.</h2>
+        <p>When a file changes on disk, added or edited blocks flash with a red tint and keep a red bar in the margin. Removed content is marked with a dashed red line.</p>
+        <ul class="ticks">
+          <li><strong>Diff view</strong> (<kbd>⌘D</kbd>): added, removed and changed blocks since the last reload, since opening, or since a pinned snapshot.</li>
+          <li><strong>Change navigation</strong> with <kbd>⌘]</kbd> / <kbd>⌘[</kbd> (or <kbd>n</kbd> / <kbd>p</kbd>) and a change count.</li>
+          <li><strong>Project folder mode</strong>: README, PRD, SPEC, PLAN and friends pinned to the top; a red dot marks files that changed since you last looked.</li>
+        </ul>
+      </div>
+      <figure class="shot"><img src="img/changes.png" width="1600" height="1093" loading="lazy" alt="Redline showing changed blocks tinted red with red margin bars, and the diff view of added and removed content."></figure>
+    </div>
+  </section>
+
+  <section class="feature alt">
+    <div class="wrap grid flip">
+      <div>
+        <p class="eyebrow">Review and share</p>
+        <h2>Notes in the margin, never in your file.</h2>
+        <p>Turn on review mode (<kbd>⌘⇧R</kbd>), select text and add a comment. Notes live in Redline's app data folder, survive reloads and restarts, follow their text when the file changes, and show as <em>outdated</em> when their text is gone.</p>
+        <ul class="ticks">
+          <li><strong>Copy as prompt</strong>: all notes as structured Markdown feedback for an AI agent.</li>
+          <li><strong>Copy as PR comment</strong>: a GitHub-ready checklist.</li>
+          <li><strong>Rich copy</strong> that pastes cleanly into Slack, Notion, Google Docs and email.</li>
+        </ul>
+      </div>
+      <figure class="shot"><img src="img/review.png" width="1600" height="1093" loading="lazy" alt="Redline in review mode with comment cards in the right margin, each linked to highlighted text in the document."></figure>
+    </div>
+  </section>
+
+  <section class="cards-sec">
+    <div class="wrap">
+      <p class="eyebrow">Reading</p>
+      <h2>Everything your agent writes, rendered properly.</h2>
+      <div class="cards">
+        <article class="card"><h3>GitHub-flavoured Markdown</h3><p>Tables, task lists, strikethrough, footnotes, autolinks and YAML front matter as a tidy header card.</p></article>
+        <article class="card"><h3>Code, diagrams, math</h3><p>Shiki highlighting with a copy button, Mermaid diagrams inline, and KaTeX math.</p></article>
+        <article class="card"><h3>Live reload</h3><p>Files reload as they change and keep your scroll position. Outline sidebar and find (<kbd>⌘F</kbd>).</p></article>
+        <article class="card"><h3>Themes</h3><p>Light, Dark, Auto, plus two serif reading themes, Paper and Ink. Adjustable font size and width.</p></article>
+        <article class="card"><h3>Export</h3><p>Paginated PDF (A4 or Letter) and a single self-contained HTML file that opens offline and makes no requests.</p></article>
+        <article class="card"><h3>Linked docs</h3><p>Relative links between <code>.md</code> files open inside Redline, with back and forward.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy" class="privacy">
+    <div class="wrap">
+      <p class="eyebrow">Private by design</p>
+      <h2>Your editor writes. Redline only reads.</h2>
+      <ul class="pillars">
+        <li><h3>Never edits your .md files</h3><p>Redline displays, organises and helps you review. Review notes are kept separately.</p></li>
+        <li><h3>No network</h3><p>No network calls at runtime. Remote images stay blocked unless you allow them.</p></li>
+        <li><h3>No sign-in</h3><p>No accounts, no servers, no paid APIs.</p></li>
+        <li><h3>No telemetry</h3><p>Nothing is collected. Untrusted Markdown is sanitised; scripts, event handlers and <code>javascript:</code> links are stripped.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="cli" class="cli">
+    <div class="wrap grid">
+      <div>
+        <p class="eyebrow">From the terminal</p>
+        <h2>Open it where your agent works.</h2>
+        <p>Choose <strong>Redline › Install 'redline' Command in PATH…</strong>, then open any file or folder straight from the shell.</p>
+        <pre class="term" aria-label="Terminal example"><code><span class="p">$</span> redline plan.md
+<span class="p">$</span> redline ./docs</code></pre>
+      </div>
+      <div>
+        <h3 class="kh">Keyboard shortcuts</h3>
+        <table class="keys">
+          <caption class="sr">Keyboard shortcuts</caption>
+          <tbody>
+            <tr><th scope="row">Open file / folder</th><td><kbd>⌘O</kbd> / <kbd>⌘⇧O</kbd></td></tr>
+            <tr><th scope="row">Find</th><td><kbd>⌘F</kbd></td></tr>
+            <tr><th scope="row">Diff view</th><td><kbd>⌘D</kbd></td></tr>
+            <tr><th scope="row">Next / previous change</th><td><kbd>⌘]</kbd> / <kbd>⌘[</kbd></td></tr>
+            <tr><th scope="row">Review mode</th><td><kbd>⌘⇧R</kbd></td></tr>
+            <tr><th scope="row">Toggle sidebar</th><td><kbd>⌘\</kbd></td></tr>
+            <tr><th scope="row">Export PDF / HTML</th><td><kbd>⌘P</kbd> / <kbd>⌘⇧E</kbd></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="platforms">
+    <div class="wrap">
+      <h2>Get Redline</h2>
+      <ul class="plats">
+        <li><strong>macOS</strong><span class="tag ok">Available</span></li>
+        <li><strong>Windows</strong><span class="tag">In progress</span></li>
+        <li><strong>Linux</strong><span class="tag">In progress</span></li>
+      </ul>
+      <p class="fine">Windows and Linux builds are being ported and are not yet tested.</p>
+      <div class="ctas">
+        <a class="btn" href="https://github.com/samsadrashid/redline/releases">Download for macOS</a>
+        <a class="btn btn-ghost" href="https://github.com/samsadrashid/redline">Build from source</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span class="brand small">
+      <picture>
+        <source srcset="img/icon-dark.svg" media="(prefers-color-scheme: dark)">
+        <img src="img/icon-light.svg" alt="" width="20" height="20">
+      </picture>
+      Redline
+    </span>
+    <span>Free, offline Markdown reader. Built with Tauri.</span>
+    <a href="https://github.com/samsadrashid/redline">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>
