@@ -165,3 +165,7 @@
   .rl-change::before { display: none; }
   .rl-flash, .rl-change { animation: none !important; background: none !important; box-shadow: none !important; }
 }
+
+/* Logo mark tile (Figma lockup: Ink on light, #1C1D22 on dark) */
+:root, [data-theme='light'], [data-theme='paper'] { --rl-logo-tile: #111216; }
+[data-theme='dark'], [data-theme='ink'] { --rl-logo-tile: #1C1D22; }

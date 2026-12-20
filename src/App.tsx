@@ -12,6 +12,7 @@ import { basename, dirname } from '@/lib/paths';
 import { isDarkTheme, resolveTheme, useSettings, useSystemDark, type ThemeChoice } from '@/lib/settings';
 import { Sidebar, pinnedDocs, type HeadingItem } from '@/components/Sidebar';
 import { Button, MenuItem, Popover, Segmented } from '@/components/ui';
+import { Logo } from '@/components/Logo';
 
 interface Version { text: string; rendered: Rendered; at: number }
 interface DocHist {
@@ -693,14 +694,7 @@ function Welcome({ error, onOpen, onOpenFolder }: { error: string | null; onOpen
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="max-w-md text-center">
-        <svg width="64" height="64" viewBox="0 0 64 64" className="mx-auto mb-5" aria-hidden>
-          <rect x="12" y="6" width="40" height="52" rx="6" fill="var(--rl-subtle)" stroke="var(--rl-border)" />
-          {[16, 24, 40, 48].map(y => <rect key={y} x="19" y={y} width={y % 16 ? 22 : 26} height="3" rx="1.5" fill="var(--rl-border)" />)}
-          <rect x="17" y="30" width="30" height="7" rx="2" fill="rgba(231,46,46,.16)" />
-          <rect x="19" y="32" width="24" height="3" rx="1.5" fill="#E72E2E" />
-          <rect x="8" y="30" width="3" height="7" rx="1.5" fill="#E72E2E" />
-        </svg>
-        <h1 className="mb-1 text-xl font-semibold">Redline</h1>
+        <h1 className="mb-4 flex justify-center"><Logo height={44} /></h1>
         <p className="muted mb-6 text-sm">A calm reader for the Markdown your agents write — and a clear view of what they changed.</p>
         <div className="flex justify-center gap-2">
           <Button accent onClick={onOpen} className="h-8 px-3"><FileText size={14} /> Open File…</Button>

@@ -128,7 +128,10 @@ src/                 React + TypeScript UI
   lib/export.ts      PDF pagination and standalone HTML
   lib/dom.ts         text index, search highlights, Mermaid, rich copy
 src-tauri/           Rust backend: read-only file access, notify watcher, sidecar notes, CLI install
+assets/logo/         logo SVGs from the Figma "Redline logo" frame (icons, lockups, macOS app icon)
 ```
+
+To regenerate the app icons after a logo change: `pnpm tauri icon assets/logo/app-icon.svg`, then delete `src-tauri/icons/android` and `src-tauri/icons/ios`.
 
 ## Licence
 
