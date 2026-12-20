@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { kbd } from '@/lib/platform';
 import { Trash2, Pencil } from 'lucide-react';
 import type { Anchored } from '@/lib/notes';
 import { Button } from './ui';
@@ -88,7 +89,7 @@ function Composer({ y, quote, onSave, onCancel }: { y: number; quote: string; on
   return (
     <div className="note-card z-10" style={{ top: y, boxShadow: '0 8px 24px rgba(0,0,0,.18)' }}>
       <div className="muted mb-1 line-clamp-2 text-[11.5px] italic">“{quote.trim()}”</div>
-      <textarea className="field w-full" rows={3} autoFocus placeholder="Add a review note… (⌘↩ to save)" value={text} onChange={e => setText(e.target.value)}
+      <textarea className="field w-full" rows={3} autoFocus placeholder={`Add a review note… (${kbd('⌘↩')} to save)`} value={text} onChange={e => setText(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) onSave(text); if (e.key === 'Escape') onCancel(); }} />
       <div className="mt-1 flex justify-end gap-1"><Button onClick={onCancel}>Cancel</Button><Button accent disabled={!text.trim()} onClick={() => onSave(text)}>Comment</Button></div>
     </div>

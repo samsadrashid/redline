@@ -8,7 +8,8 @@ import { buildTextIndex, findAll, headingBefore, offsetsOf, rangeFor, renderMerm
 import { anchorNote, newNote, notesAsPrComment, notesAsPrompt, type Note } from '@/lib/notes';
 import { NotesRail, type PlacedNote } from '@/components/Notes';
 import { buildStandaloneHtml, paginate, type PageSize } from '@/lib/export';
-import { basename, dirname } from '@/lib/paths';
+import { basename, dirname, inside, sep, trimTrailingSep } from '@/lib/paths';
+import { isMac, kbd } from '@/lib/platform';
 import { isDarkTheme, resolveTheme, useSettings, useSystemDark, type ThemeChoice } from '@/lib/settings';
 import { Sidebar, pinnedDocs, type HeadingItem } from '@/components/Sidebar';
 import { Button, MenuItem, Popover, Segmented } from '@/components/ui';
@@ -27,7 +28,6 @@ type ScrollIntent = { kind: 'keep' } | { kind: 'restore'; top: number } | { kind
 
 const MAX_VERSIONS = 30;
 const FLASH_MS = 4500;
-const inside = (p: string, dir: string | null) => !!dir && (p.startsWith(dir + '/') || p.startsWith(dir + '\\'));
 const flatFiles = (t: TreeEntry[]): string[] => t.flatMap(e => (e.is_dir ? flatFiles(e.children) : [e.path]));
 const allSame = (r: Rendered): DiffEntry[] => r.blocks.map(b => ({ kind: 'same', block: b }));
 const timeAgo = (t: number) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : new Date(t).toLocaleTimeString(); };
@@ -142,7 +142,7 @@ export default function App() {
   }, [openFile, update]);
 
   const openPath = useCallback(async (raw: string) => {
-    const p = raw.length > 1 ? raw.replace(/[\\/]+$/, '') : raw;
+    const p = trimTrailingSep(raw);
     const kind = await api.pathKind(p);
     if (kind === 'missing') { notify(`Not found: ${p}`); return; }
     if (kind === 'dir') openFolder(p);
@@ -347,8 +347,7 @@ export default function App() {
 
   const installCli = async () => {
     try {
-      const where = await api.installCli();
-      notify(where.includes('/.local/bin') ? `Installed ${where}. Make sure ~/.local/bin is on your PATH.` : `Installed ${where}. Try: redline README.md`);
+      notify(await api.installCli());
     } catch (e) { notify(String(e)); }
   };
 
@@ -492,7 +491,7 @@ export default function App() {
       a.click();
       return;
     }
-    const target = await pickSavePath(`${dirname(path)}/${name}.html`, 'html');
+    const target = await pickSavePath(`${dirname(path)}${sep(path)}${name}.html`, 'html');
     if (!target) return;
     try { await api.writeExport(target, html); notify(`Exported ${basename(target)}`); } catch (e) { notify(String(e)); }
   };
@@ -520,9 +519,18 @@ export default function App() {
   };
   useEffect(() => {
     let un: (() => void) | undefined;
-    on<string>('menu', id => commands.current[id]?.()).then(f => (un = f));
+    // A shortcut can arrive both as a native menu event and as a keydown (Windows/Linux);
+    // run it once whichever comes first.
+    let last = { id: '', at: 0 };
+    const runOnce = (id: string) => {
+      const now = performance.now();
+      if (id === last.id && now - last.at < 400) return;
+      last = { id, at: now };
+      commands.current[id]?.();
+    };
+    on<string>('menu', runOnce).then(f => (un = f));
     const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
-    const shiftKeys: Record<string, string> = { o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html' };
+    const shiftKeys: Record<string, string> = { '+': 'zoom-in', o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html' };
     const kd = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setSearchOpen(false); setSelBtn(null); return; }
       const inField = (e.target as HTMLElement)?.closest?.('input, textarea');
@@ -531,9 +539,18 @@ export default function App() {
         if (e.key === 'n') { commands.current['next-change'](); return; }
         if (e.key === 'N' || e.key === 'p') { commands.current['prev-change'](); return; }
       }
-      if (isTauri || !(e.metaKey || e.ctrlKey) || e.altKey) return; // Tauri: native menu accelerators
-      const id = e.shiftKey ? shiftKeys[e.key] : keys[e.key];
-      if (id) { e.preventDefault(); commands.current[id]?.(); }
+      // macOS app: native menu accelerators do it. Windows/Linux: handle here too, so
+      // WebView2/WebKitGTK built-ins (Ctrl+F find bar, Ctrl+P print) never run first;
+      // runOnce drops the matching menu event if it also arrives.
+      if (isTauri && isMac) return;
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      if (!mod) return;
+      const id = e.altKey
+        ? (e.key === 'ArrowLeft' ? 'go-back' : e.key === 'ArrowRight' ? 'go-forward' : undefined)
+        : e.shiftKey ? shiftKeys[e.key] : keys[e.key];
+      if (!id || (!isTauri && e.altKey)) return;
+      e.preventDefault();
+      runOnce(id);
     };
     window.addEventListener('keydown', kd);
     return () => { un?.(); window.removeEventListener('keydown', kd); };
@@ -570,9 +587,9 @@ export default function App() {
   return (
     <div className="flex h-full flex-col">
       <header className="chrome flex h-11 flex-none items-center gap-1 border-b px-2" data-tauri-drag-region>
-        <Button title="Toggle sidebar (⌘\)" onClick={() => commands.current['toggle-sidebar']()}><PanelLeft size={16} /></Button>
-        <Button title="Back (⌘⌥←)" disabled={!canBack} onClick={() => goHistory(-1)}><ArrowLeft size={15} /></Button>
-        <Button title="Forward (⌘⌥→)" disabled={!canFwd} onClick={() => goHistory(1)}><ArrowRight size={15} /></Button>
+        <Button title={kbd('Toggle sidebar (⌘\\)')} onClick={() => commands.current['toggle-sidebar']()}><PanelLeft size={16} /></Button>
+        <Button title={kbd('Back (⌘⌥←)')} disabled={!canBack} onClick={() => goHistory(-1)}><ArrowLeft size={15} /></Button>
+        <Button title={kbd('Forward (⌘⌥→)')} disabled={!canFwd} onClick={() => goHistory(1)}><ArrowRight size={15} /></Button>
         <div className="mx-2 flex min-w-0 flex-1 items-center gap-2 text-[13px]" data-tauri-drag-region>
           <span className="truncate font-semibold" data-tauri-drag-region title={path ?? ''}>{path ? basename(path) : 'Redline'}</span>
           {cur && h && h.versions.length > 1 && <span className="muted flex-none text-[11.5px]" data-tauri-drag-region>v{h.versions.length} · updated {timeAgo(cur.at)}</span>}
@@ -582,10 +599,10 @@ export default function App() {
             <span className="muted mr-1 text-[12px] tabular-nums" title="Changes in this view">
               {changeCount ? <><b style={{ color: 'var(--rl-red)' }}>{changeCount}</b> change{changeCount > 1 ? 's' : ''}</> : 'No changes'}
             </span>
-            <Button title="Previous change (⌘[ or p)" disabled={!changeCount} onClick={() => gotoChange(-1)}><ChevronUp size={15} /></Button>
-            <Button title="Next change (⌘] or n)" disabled={!changeCount} onClick={() => gotoChange(1)}><ChevronDown size={15} /></Button>
+            <Button title={kbd('Previous change (⌘[ or p)')} disabled={!changeCount} onClick={() => gotoChange(-1)}><ChevronUp size={15} /></Button>
+            <Button title={kbd('Next change (⌘] or n)')} disabled={!changeCount} onClick={() => gotoChange(1)}><ChevronDown size={15} /></Button>
             <div className="mx-1 h-5 border-l hairline" />
-            <Button title="Diff view (⌘D)" on={mode === 'diff'} onClick={() => commands.current['toggle-diff']()}><GitCompareArrows size={15} /> Diff</Button>
+            <Button title={kbd('Diff view (⌘D)')} on={mode === 'diff'} onClick={() => commands.current['toggle-diff']()}><GitCompareArrows size={15} /> Diff</Button>
             {mode === 'diff' && (
               <select className="field h-7 py-0 text-[12px]" value={diffBase} onChange={e => { scrollIntent.current = { kind: 'restore', top: scroller.current?.scrollTop ?? 0 }; setDiffBase(e.target.value as DiffBase); }} title="Compare against">
                 <option value="last">since last reload</option>
@@ -599,7 +616,7 @@ export default function App() {
         )}
         {path && (
           <div className="relative flex items-center">
-            <Button title="Review mode: select text to add a note (⌘⇧R)" on={reviewMode} onClick={() => commands.current['toggle-review']()}>
+            <Button title={kbd('Review mode: select text to add a note (⌘⇧R)')} on={reviewMode} onClick={() => commands.current['toggle-review']()}>
               <MessageSquareText size={15} />{notes.length > 0 && <span className="tabular-nums">{notes.length}</span>}
             </Button>
             {notes.length > 0 && <Button title="Copy notes" onClick={() => setNotesMenu(o => !o)} className="min-w-5 px-0.5"><ChevronDown size={12} /></Button>}
@@ -609,12 +626,12 @@ export default function App() {
             </Popover>
           </div>
         )}
-        <Button title="Find (⌘F)" onClick={openSearch} disabled={!path}><Search size={15} /></Button>
+        <Button title={kbd('Find (⌘F)')} onClick={openSearch} disabled={!path}><Search size={15} /></Button>
         <div className="relative">
           <Button title="Export" onClick={() => setExportMenu(o => !o)} disabled={!path} on={exportMenu}><Download size={15} /></Button>
           <Popover open={exportMenu} onClose={closeExportMenu} className="right-0 top-9 w-[250px] p-1 text-[13px]">
-            <MenuItem hint="⌘P" onClick={() => { setExportMenu(false); exportPdf(); }}>Export PDF…</MenuItem>
-            <MenuItem hint="⌘⇧E" onClick={() => { setExportMenu(false); exportHtml(); }}>Export standalone HTML…</MenuItem>
+            <MenuItem hint={kbd('⌘P')} onClick={() => { setExportMenu(false); exportPdf(); }}>Export PDF…</MenuItem>
+            <MenuItem hint={kbd('⌘⇧E')} onClick={() => { setExportMenu(false); exportHtml(); }}>Export standalone HTML…</MenuItem>
           </Popover>
         </div>
         <div className="relative">

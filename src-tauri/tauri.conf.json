@@ -51,6 +51,27 @@
     "resources": [
       "cli/redline"
     ],
+    "category": "Productivity",
+    "shortDescription": "Free, offline Markdown reader for reviewing AI-written docs",
+    "longDescription": "Redline displays Markdown (GFM, code, Mermaid, math) and shows what changed since the last reload. It never edits your files and makes no network calls.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico"
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "text"
+      },
+      "rpm": {},
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
     "macOS": {
       "dmg": {
         "background": "../assets/dmg/background.tiff",

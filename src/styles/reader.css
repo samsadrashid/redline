@@ -12,9 +12,9 @@
   --rl-link: #1f5fbf;
   --rl-change-tint: rgba(231, 46, 46, 0.10);
   --rl-change-flash: rgba(231, 46, 46, 0.22);
-  --rl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, system-ui, sans-serif;
+  --rl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, system-ui, Ubuntu, Cantarell, 'Noto Sans', 'DejaVu Sans', sans-serif;
   --rl-serif: 'Iowan Old Style', 'Charter', Georgia, 'Times New Roman', serif;
-  --rl-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --rl-mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
   --rl-body-font: var(--rl-font);
   color-scheme: light;
 }
@@ -169,3 +169,11 @@
 /* Logo mark tile (Figma lockup: Ink on light, #1C1D22 on dark) */
 :root, [data-theme='light'], [data-theme='paper'] { --rl-logo-tile: #111216; }
 [data-theme='dark'], [data-theme='ink'] { --rl-logo-tile: #1C1D22; }
+
+/* Windows / Linux: slim scrollbars that follow the theme (macOS keeps its overlay bars). */
+.rl-not-mac ::-webkit-scrollbar { width: 10px; height: 10px; }
+.rl-not-mac ::-webkit-scrollbar-track { background: transparent; }
+.rl-not-mac ::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.rl-not-mac ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, currentColor 38%, transparent); background-clip: padding-box; border: 2px solid transparent; }
+.rl-not-mac ::-webkit-scrollbar-corner { background: transparent; }
+@media print { .rl-not-mac ::-webkit-scrollbar { display: none; } }

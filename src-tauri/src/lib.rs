@@ -21,6 +21,30 @@ fn is_markdown(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Plain display form of a path. Windows `canonicalize` returns verbatim paths
+/// (`\\?\C:\x`, `\\?\UNC\server\share\x`) that the webview, dialogs and
+/// watcher events never use, so strip the prefix to keep path strings comparable.
+fn display_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    s.into_owned()
+}
+
+/// Key used to find a document's notes. Windows paths are case-insensitive and
+/// accept either separator, so fold both there; elsewhere the path is the key.
+fn note_key(doc_path: &str) -> String {
+    if cfg!(windows) {
+        doc_path.replace('/', "\\").to_lowercase()
+    } else {
+        doc_path.to_string()
+    }
+}
+
 #[derive(Default)]
 struct AppState {
     watchers: Mutex<Vec<(String, RecommendedWatcher)>>,
@@ -158,7 +182,7 @@ fn unwatch(state: State<AppState>, path: String) {
 fn notes_file(app: &AppHandle, doc_path: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("notes");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let hash = Sha256::digest(doc_path.as_bytes());
+    let hash = Sha256::digest(note_key(doc_path).as_bytes());
     let name: String = hash.iter().take(16).map(|b| format!("{b:02x}")).collect();
     Ok(dir.join(format!("{name}.json")))
 }
@@ -197,28 +221,36 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
 }
 
-/// Install the `redline` shell command. Tries /usr/local/bin, falls back to ~/.local/bin.
+/// Install the `redline` command. Returns a message for the user.
+///
+/// - macOS: the bundled shell script (`open -a Redline`) into /usr/local/bin,
+///   falling back to ~/.local/bin.
+/// - Linux: a shell script into ~/.local/bin that starts this executable
+///   (or the AppImage) in the background.
+/// - Windows: `redline.cmd` into %LOCALAPPDATA%\Microsoft\WindowsApps (on PATH by
+///   default), falling back to %LOCALAPPDATA%\Redline\bin.
 #[tauri::command]
 fn install_cli(app: AppHandle) -> Result<String, String> {
-    let script = include_str!("../cli/redline");
-    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("/usr/local/bin")];
-    if let Ok(home) = app.path().home_dir() {
-        candidates.push(home.join(".local/bin"));
-    }
-    let mut last_err = String::new();
+    let (script, name, candidates) = cli_script(&app)?;
+    let mut last_err = String::from("no install location");
     for dir in candidates {
         if std::fs::create_dir_all(&dir).is_err() {
             continue;
         }
-        let target = dir.join("redline");
-        match std::fs::write(&target, script) {
+        let target = dir.join(name);
+        match std::fs::write(&target, &script) {
             Ok(_) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
                 }
-                return Ok(target.to_string_lossy().into());
+                let shown = target.to_string_lossy().to_string();
+                return Ok(if dir_on_path(&dir) {
+                    format!("Installed {shown}. Try: redline README.md")
+                } else {
+                    format!("Installed {shown}. Add {} to your PATH, then try: redline README.md", dir.to_string_lossy())
+                });
             }
             Err(e) => last_err = e.to_string(),
         }
@@ -226,12 +258,84 @@ fn install_cli(app: AppHandle) -> Result<String, String> {
     Err(format!("Could not install the redline command: {last_err}"))
 }
 
-fn args_paths(args: &[String]) -> Vec<String> {
+fn dir_on_path(dir: &Path) -> bool {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d == dir))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn cli_script(app: &AppHandle) -> Result<(String, &'static str, Vec<PathBuf>), String> {
+    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("/usr/local/bin")];
+    if let Ok(home) = app.path().home_dir() {
+        candidates.push(home.join(".local/bin"));
+    }
+    Ok((include_str!("../cli/redline").to_string(), "redline", candidates))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cli_script(app: &AppHandle) -> Result<(String, &'static str, Vec<PathBuf>), String> {
+    // Inside an AppImage, current_exe is a temporary mount; $APPIMAGE is the real file.
+    let exe = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or("Could not find the Redline executable")?;
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let bin = home.join(".local/bin");
+    if exe == bin.join("redline") {
+        return Err("Redline itself is installed as ~/.local/bin/redline".into());
+    }
+    Ok((linux_cli_script(&exe.to_string_lossy()), "redline", vec![bin]))
+}
+
+#[cfg(windows)]
+fn cli_script(app: &AppHandle) -> Result<(String, &'static str, Vec<PathBuf>), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let local = app.path().local_data_dir().map_err(|e| e.to_string())?;
+    let candidates = vec![local.join("Microsoft").join("WindowsApps"), local.join("Redline").join("bin")];
+    Ok((windows_cli_script(&display_path(&exe)), "redline.cmd", candidates))
+}
+
+/// POSIX sh launcher for Linux: absolute path of the argument, app started detached.
+#[allow(dead_code)]
+fn linux_cli_script(exe: &str) -> String {
+    let quoted = format!("'{}'", exe.replace('\'', r"'\''"));
+    format!(
+        r#"#!/bin/sh
+# redline — open a Markdown file or folder in Redline.
+# Usage: redline [path]
+target="${{1:-.}}"
+case "$target" in /*) abs="$target" ;; *) abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")" ;; esac
+nohup {quoted} "$abs" >/dev/null 2>&1 &
+"#
+    )
+}
+
+/// cmd.exe launcher for Windows: `%~f1` is the argument's full path.
+#[allow(dead_code)]
+fn windows_cli_script(exe: &str) -> String {
+    let exe = exe.replace('%', "%%");
+    format!(
+        "@echo off\r\nrem redline - open a Markdown file or folder in Redline.\r\nrem Usage: redline [path]\r\nsetlocal\r\nset \"target=%~f1\"\r\nif \"%~1\"==\"\" set \"target=%CD%\"\r\nstart \"\" \"{exe}\" \"%target%\"\r\n"
+    )
+}
+
+/// Paths passed on a command line (CLI, Windows/Linux "Open with", file
+/// associations). Relative paths resolve against `cwd`: for a second instance
+/// that is the caller's working directory, not ours.
+fn args_paths(args: &[String], cwd: Option<&Path>) -> Vec<String> {
     args.iter()
         .skip(1)
         .filter(|a| !a.starts_with('-'))
-        .filter_map(|a| std::fs::canonicalize(a).ok())
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|a| {
+            let p = Path::new(a);
+            match cwd {
+                Some(c) if p.is_relative() => c.join(p),
+                _ => p.to_path_buf(),
+            }
+        })
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .map(|p| display_path(&p))
         .collect()
 }
 
@@ -247,7 +351,11 @@ fn deliver_open(app: &AppHandle, paths: Vec<String>) {
 }
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let mac = cfg!(target_os = "macos");
     let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
+    let sep = || PredefinedMenuItem::separator(app);
+    // GTK 3 (Linux) has no predefined Close/Quit/Minimize/Full Screen and Windows has
+    // no predefined Full Screen, so those are plain items handled in `on_menu`.
     let file = Submenu::with_items(
         app,
         "File",
@@ -255,13 +363,18 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &item("open-file", "Open File…", Some("CmdOrCtrl+O"))?,
             &item("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?,
-            &PredefinedMenuItem::separator(app)?,
+            &sep()?,
             &item("export-pdf", "Export PDF…", Some("CmdOrCtrl+P"))?,
             &item("export-html", "Export Standalone HTML…", Some("CmdOrCtrl+Shift+E"))?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::close_window(app, None)?,
+            &sep()?,
         ],
     )?;
+    if mac {
+        file.append(&PredefinedMenuItem::close_window(app, None)?)?;
+    } else {
+        file.append(&item("close-window", "Close Window", Some("CmdOrCtrl+W"))?)?;
+        file.append(&item("quit", "Exit", Some("CmdOrCtrl+Q"))?)?;
+    }
     let edit = Submenu::with_items(
         app,
         "Edit",
@@ -269,7 +382,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::select_all(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
+            &sep()?,
             &item("find", "Find…", Some("CmdOrCtrl+F"))?,
         ],
     )?;
@@ -281,10 +394,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("toggle-diff", "Toggle Diff View", Some("CmdOrCtrl+D"))?,
             &item("next-change", "Next Change", Some("CmdOrCtrl+]"))?,
             &item("prev-change", "Previous Change", Some("CmdOrCtrl+["))?,
-            &PredefinedMenuItem::separator(app)?,
+            &sep()?,
             &item("toggle-review", "Review Mode", Some("CmdOrCtrl+Shift+R"))?,
             &item("toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+\\"))?,
-            &PredefinedMenuItem::separator(app)?,
+            &sep()?,
             &item("zoom-in", "Larger Text", Some("CmdOrCtrl+="))?,
             &item("zoom-out", "Smaller Text", Some("CmdOrCtrl+-"))?,
         ],
@@ -298,33 +411,80 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("go-forward", "Forward", Some("CmdOrCtrl+Alt+Right"))?,
         ],
     )?;
-    let app_menu = Submenu::with_items(
-        app,
-        "Redline",
-        true,
-        &[
-            &PredefinedMenuItem::about(app, Some("About Redline"), None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("install-cli", "Install 'redline' Command in PATH…", None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::quit(app, None)?,
-        ],
-    )?;
+    if mac {
+        let app_menu = Submenu::with_items(
+            app,
+            "Redline",
+            true,
+            &[
+                &PredefinedMenuItem::about(app, Some("About Redline"), None)?,
+                &sep()?,
+                &item("install-cli", "Install 'redline' Command in PATH…", None)?,
+                &sep()?,
+                &PredefinedMenuItem::hide(app, None)?,
+                &PredefinedMenuItem::quit(app, None)?,
+            ],
+        )?;
+        let window = Submenu::with_items(
+            app,
+            "Window",
+            true,
+            &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
+        )?;
+        return Menu::with_items(app, &[&app_menu, &file, &edit, &view, &go, &window]);
+    }
+    let info = app.package_info();
+    let about = tauri::menu::AboutMetadataBuilder::new()
+        .name(Some("Redline"))
+        .version(Some(info.version.to_string()))
+        .comments(Some("A free, offline Markdown reader for reviewing AI-written docs."))
+        .icon(app.default_window_icon().cloned())
+        .build();
     let window = Submenu::with_items(
         app,
         "Window",
         true,
-        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
+        &[&item("minimize", "Minimize", None)?, &item("toggle-fullscreen", "Toggle Full Screen", Some("F11"))?],
     )?;
-    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &go, &window])
+    let help = Submenu::with_items(
+        app,
+        "Help",
+        true,
+        &[
+            &item("install-cli", "Install 'redline' Command…", None)?,
+            &sep()?,
+            &PredefinedMenuItem::about(app, Some("About Redline"), Some(about))?,
+        ],
+    )?;
+    Menu::with_items(app, &[&file, &edit, &view, &go, &window, &help])
+}
+
+/// Window commands done natively; everything else goes to the webview.
+fn on_menu(app: &AppHandle, id: &str) {
+    let win = app.get_webview_window("main");
+    match (id, win) {
+        ("quit", _) => app.exit(0),
+        ("close-window", Some(w)) => {
+            let _ = w.close();
+        }
+        ("minimize", Some(w)) => {
+            let _ = w.minimize();
+        }
+        ("toggle-fullscreen", Some(w)) => {
+            let full = w.is_fullscreen().unwrap_or(false);
+            let _ = w.set_fullscreen(!full);
+        }
+        _ => {
+            let _ = app.emit("menu", id.to_string());
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            deliver_open(app, args_paths(&args));
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            deliver_open(app, args_paths(&args, Some(Path::new(&cwd))));
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -333,11 +493,11 @@ pub fn run() {
             let handle = app.handle();
             let menu = build_menu(handle)?;
             app.set_menu(menu)?;
-            app.on_menu_event(|app, ev| {
-                let _ = app.emit("menu", ev.id().0.clone());
-            });
+            app.on_menu_event(|app, ev| on_menu(app, &ev.id().0));
+            // First launch: CLI and Windows/Linux file associations pass paths as args.
             let args: Vec<String> = std::env::args().collect();
-            app.state::<AppState>().pending_open.lock().unwrap().extend(args_paths(&args));
+            let cwd = std::env::current_dir().ok();
+            app.state::<AppState>().pending_open.lock().unwrap().extend(args_paths(&args, cwd.as_deref()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -390,5 +550,42 @@ mod tests {
         }
         let ok = dir.join("ok.html");
         assert!(write_export(ok.to_string_lossy().into(), "<p>x</p>".into()).is_ok());
+    }
+
+    #[test]
+    fn display_path_strips_windows_verbatim_prefix() {
+        assert_eq!(display_path(Path::new(r"\\?\C:\Docs\plan.md")), r"C:\Docs\plan.md");
+        assert_eq!(display_path(Path::new(r"\\?\UNC\server\share\a.md")), r"\\server\share\a.md");
+        assert_eq!(display_path(Path::new("/Users/me/plan.md")), "/Users/me/plan.md");
+        assert_eq!(display_path(Path::new(r"C:\Docs")), r"C:\Docs");
+    }
+
+    #[test]
+    fn args_paths_resolve_against_caller_cwd() {
+        let dir = std::env::temp_dir().join("redline-args-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.md"), "# x").unwrap();
+        let args = vec!["redline".to_string(), "--flag".into(), "doc.md".into(), "missing.md".into()];
+        let got = args_paths(&args, Some(&dir));
+        assert_eq!(got.len(), 1);
+        assert!(got[0].ends_with("doc.md"));
+        assert!(!got[0].starts_with(r"\\?\"));
+        assert!(Path::new(&got[0]).is_absolute());
+    }
+
+    #[test]
+    fn cli_scripts_embed_quoted_exe() {
+        let sh = linux_cli_script("/opt/it's here/redline");
+        assert!(sh.starts_with("#!/bin/sh\n"));
+        assert!(sh.contains(r"nohup '/opt/it'\''s here/redline' "));
+        let cmd = windows_cli_script(r"C:\Program Files\Redline\redline.exe");
+        assert!(cmd.contains("start \"\" \"C:\\Program Files\\Redline\\redline.exe\" \"%target%\""));
+        assert!(cmd.contains("\r\n"));
+        assert_eq!(windows_cli_script("C:\\100%\\r.exe").matches("100%%").count(), 1);
+    }
+
+    #[test]
+    fn note_key_is_stable() {
+        assert_eq!(note_key("/a/b.md"), if cfg!(windows) { "\\a\\b.md".to_string() } else { "/a/b.md".to_string() });
     }
 }
