@@ -1,0 +1,394 @@
+//! Redline backend: read-only file access, folder listing, file watching,
+//! sidecar note storage, exports to user-chosen paths and CLI install.
+//!
+//! Hard rule: nothing here ever writes to a Markdown file.
+
+use base64::Engine;
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const MD_EXTS: &[&str] = &["md", "markdown", "mdown", "mkd"];
+
+fn is_markdown(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| MD_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+#[derive(Default)]
+struct AppState {
+    watchers: Mutex<Vec<(String, RecommendedWatcher)>>,
+    pending_open: Mutex<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct TreeEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    children: Vec<TreeEntry>,
+}
+
+#[tauri::command]
+fn read_text(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn path_kind(path: String) -> String {
+    let p = Path::new(&path);
+    if p.is_dir() {
+        "dir".into()
+    } else if p.is_file() {
+        "file".into()
+    } else {
+        "missing".into()
+    }
+}
+
+/// Read a local image and return a data: URL so the sandboxed webview can show it.
+#[tauri::command]
+fn read_image_data_url(path: String) -> Result<String, String> {
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err("image too large".into());
+    }
+    let ext = Path::new(&path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        _ => return Err("unsupported image type".into()),
+    };
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+fn walk(dir: &Path, depth: usize) -> Vec<TreeEntry> {
+    let mut out = Vec::new();
+    if depth > 12 {
+        return out;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let p = e.path();
+        if p.is_dir() {
+            let children = walk(&p, depth + 1);
+            if !children.is_empty() {
+                out.push(TreeEntry { name, path: p.to_string_lossy().into(), is_dir: true, children });
+            }
+        } else if is_markdown(&p) {
+            out.push(TreeEntry { name, path: p.to_string_lossy().into(), is_dir: false, children: vec![] });
+        }
+    }
+    // folders first
+    out.sort_by_key(|e| !e.is_dir);
+    out
+}
+
+#[tauri::command]
+fn list_markdown_tree(path: String) -> Vec<TreeEntry> {
+    walk(Path::new(&path), 0)
+}
+
+/// Watch a file or folder; emits `fs-change` with the changed markdown paths.
+#[tauri::command]
+fn watch(app: AppHandle, state: State<AppState>, path: String) -> Result<(), String> {
+    let mut ws = state.watchers.lock().unwrap();
+    if ws.iter().any(|(p, _)| p == &path) {
+        return Ok(());
+    }
+    let handle = app.clone();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            if matches!(ev.kind, notify::EventKind::Access(_)) {
+                return;
+            }
+            let paths: Vec<String> = ev
+                .paths
+                .iter()
+                .filter(|p| is_markdown(p))
+                .map(|p| p.to_string_lossy().to_string())
+                .collect();
+            if !paths.is_empty() {
+                let _ = handle.emit("fs-change", paths);
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    let p = Path::new(&path);
+    // Watch the parent of a file so atomic "write temp + rename" saves are seen.
+    let (target, mode) = if p.is_dir() {
+        (p.to_path_buf(), RecursiveMode::Recursive)
+    } else {
+        (p.parent().map(Path::to_path_buf).unwrap_or_else(|| p.to_path_buf()), RecursiveMode::NonRecursive)
+    };
+    watcher.watch(&target, mode).map_err(|e| e.to_string())?;
+    ws.push((path, watcher));
+    Ok(())
+}
+
+#[tauri::command]
+fn unwatch(state: State<AppState>, path: String) {
+    state.watchers.lock().unwrap().retain(|(p, _)| p != &path);
+}
+
+fn notes_file(app: &AppHandle, doc_path: &str) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("notes");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let hash = Sha256::digest(doc_path.as_bytes());
+    let name: String = hash.iter().take(16).map(|b| format!("{b:02x}")).collect();
+    Ok(dir.join(format!("{name}.json")))
+}
+
+/// Notes live in the app data folder, keyed by a hash of the document path.
+#[tauri::command]
+fn load_notes(app: AppHandle, doc_path: String) -> Result<String, String> {
+    let f = notes_file(&app, &doc_path)?;
+    Ok(std::fs::read_to_string(f).unwrap_or_else(|_| "null".into()))
+}
+
+#[tauri::command]
+fn save_notes(app: AppHandle, doc_path: String, json: String) -> Result<(), String> {
+    let f = notes_file(&app, &doc_path)?;
+    std::fs::write(f, json).map_err(|e| e.to_string())
+}
+
+/// Write an export (HTML) to a path the user picked in a save dialog.
+/// Refuses Markdown targets so Redline can never overwrite a .md file.
+#[tauri::command]
+fn write_export(path: String, contents: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if is_markdown(p) {
+        return Err("Redline never writes Markdown files".into());
+    }
+    std::fs::write(p, contents).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn take_pending_open(state: State<AppState>) -> Vec<String> {
+    std::mem::take(&mut *state.pending_open.lock().unwrap())
+}
+
+#[tauri::command]
+fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
+/// Install the `redline` shell command. Tries /usr/local/bin, falls back to ~/.local/bin.
+#[tauri::command]
+fn install_cli(app: AppHandle) -> Result<String, String> {
+    let script = include_str!("../cli/redline");
+    let mut candidates: Vec<PathBuf> = vec![PathBuf::from("/usr/local/bin")];
+    if let Ok(home) = app.path().home_dir() {
+        candidates.push(home.join(".local/bin"));
+    }
+    let mut last_err = String::new();
+    for dir in candidates {
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let target = dir.join("redline");
+        match std::fs::write(&target, script) {
+            Ok(_) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+                }
+                return Ok(target.to_string_lossy().into());
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(format!("Could not install the redline command: {last_err}"))
+}
+
+fn args_paths(args: &[String]) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .filter_map(|a| std::fs::canonicalize(a).ok())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect()
+}
+
+fn deliver_open(app: &AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    app.state::<AppState>().pending_open.lock().unwrap().extend(paths.clone());
+    let _ = app.emit("open-paths", paths);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+}
+
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
+    let file = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &item("open-file", "Open File…", Some("CmdOrCtrl+O"))?,
+            &item("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("export-pdf", "Export PDF…", Some("CmdOrCtrl+P"))?,
+            &item("export-html", "Export Standalone HTML…", Some("CmdOrCtrl+Shift+E"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("find", "Find…", Some("CmdOrCtrl+F"))?,
+        ],
+    )?;
+    let view = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[
+            &item("toggle-diff", "Toggle Diff View", Some("CmdOrCtrl+D"))?,
+            &item("next-change", "Next Change", Some("CmdOrCtrl+]"))?,
+            &item("prev-change", "Previous Change", Some("CmdOrCtrl+["))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("toggle-review", "Review Mode", Some("CmdOrCtrl+Shift+R"))?,
+            &item("toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+\\"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("zoom-in", "Larger Text", Some("CmdOrCtrl+="))?,
+            &item("zoom-out", "Smaller Text", Some("CmdOrCtrl+-"))?,
+        ],
+    )?;
+    let go = Submenu::with_items(
+        app,
+        "Go",
+        true,
+        &[
+            &item("go-back", "Back", Some("CmdOrCtrl+Alt+Left"))?,
+            &item("go-forward", "Forward", Some("CmdOrCtrl+Alt+Right"))?,
+        ],
+    )?;
+    let app_menu = Submenu::with_items(
+        app,
+        "Redline",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("About Redline"), None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("install-cli", "Install 'redline' Command in PATH…", None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::fullscreen(app, None)?],
+    )?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &go, &window])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            deliver_open(app, args_paths(&args));
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState::default())
+        .setup(|app| {
+            let handle = app.handle();
+            let menu = build_menu(handle)?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|app, ev| {
+                let _ = app.emit("menu", ev.id().0.clone());
+            });
+            let args: Vec<String> = std::env::args().collect();
+            app.state::<AppState>().pending_open.lock().unwrap().extend(args_paths(&args));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            read_text,
+            path_kind,
+            read_image_data_url,
+            list_markdown_tree,
+            watch,
+            unwatch,
+            load_notes,
+            save_notes,
+            write_export,
+            take_pending_open,
+            print_page,
+            install_cli
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Redline");
+
+    app.run(|_app, _event| {
+        // macOS delivers Finder "Open With" and `open -a Redline file` as Opened events.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = &_event {
+            let paths = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+                .map(|p| {
+                    let s = p.to_string_lossy().to_string();
+                    if s.len() > 1 { s.trim_end_matches(['/', '\\']).to_string() } else { s }
+                })
+                .collect();
+            deliver_open(_app, paths);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_export_refuses_markdown() {
+        let dir = std::env::temp_dir().join("redline-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.md", "b.MARKDOWN", "c.mdown"] {
+            let p = dir.join(name);
+            assert!(write_export(p.to_string_lossy().into(), "x".into()).is_err());
+            assert!(!p.exists());
+        }
+        let ok = dir.join("ok.html");
+        assert!(write_export(ok.to_string_lossy().into(), "<p>x</p>".into()).is_ok());
+    }
+}

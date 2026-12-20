@@ -1,0 +1,68 @@
+@import 'tailwindcss';
+@import 'katex/dist/katex.min.css';
+@import './reader.css';
+
+@theme {
+  --color-red: #E72E2E;
+  --color-ink: #111216;
+  --color-paper: #F9F8F6;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--rl-bg);
+  color: var(--rl-fg);
+  font-family: var(--rl-font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+.rl-doc, .rl-doc * { user-select: text; cursor: auto; }
+.rl-doc a, .rl-doc button { cursor: pointer; }
+
+.chrome { background: color-mix(in srgb, var(--rl-subtle) 70%, var(--rl-bg)); border-color: var(--rl-border); }
+.muted { color: var(--rl-muted); }
+.hairline { border-color: var(--rl-border); }
+
+.tb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; min-width: 28px; padding: 0 7px; border-radius: 6px; color: var(--rl-fg); font-size: 12.5px; }
+.tb-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--rl-fg) 8%, transparent); }
+.tb-btn:disabled { opacity: .35; }
+.tb-btn[data-on='true'] { background: color-mix(in srgb, var(--rl-red) 14%, transparent); color: var(--rl-red); }
+.tb-btn.accent { background: var(--rl-red); color: #fff; }
+.tb-btn.accent:hover { background: #cf2424; }
+
+.side-item { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; padding: 3px 8px; border-radius: 5px; font-size: 12.5px; line-height: 1.5; color: var(--rl-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-item:hover { background: color-mix(in srgb, var(--rl-fg) 6%, transparent); }
+.side-item[data-active='true'] { background: color-mix(in srgb, var(--rl-fg) 10%, transparent); font-weight: 600; }
+.side-item .dot { width: 7px; height: 7px; border-radius: 99px; background: var(--rl-red); flex: none; margin-left: auto; }
+.outline-item[data-active='true'] { color: var(--rl-red); font-weight: 600; background: transparent; }
+
+.popover { background: var(--rl-bg); border: 1px solid var(--rl-border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+.field { background: var(--rl-subtle); border: 1px solid var(--rl-border); border-radius: 6px; color: var(--rl-fg); font-size: 13px; padding: 4px 8px; outline: none; }
+.field:focus { border-color: var(--rl-red); }
+.seg { display: inline-flex; border: 1px solid var(--rl-border); border-radius: 7px; overflow: hidden; }
+.seg button { padding: 3px 9px; font-size: 12px; }
+.seg button[data-on='true'] { background: var(--rl-fg); color: var(--rl-bg); }
+
+.note-card { position: absolute; left: 12px; right: 12px; background: var(--rl-bg); border: 1px solid var(--rl-border); border-left: 3px solid var(--rl-red); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 2px 8px rgba(0,0,0,.06); transition: top .15s; }
+.note-card[data-outdated='true'] { border-left-color: var(--rl-muted); opacity: .8; }
+.note-card[data-active='true'] { box-shadow: 0 0 0 2px var(--rl-red); }
+
+.drop-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--rl-bg) 80%, transparent); border: 3px dashed var(--rl-red); font-size: 18px; font-weight: 600; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 60; background: var(--rl-ink); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: 80vw; }
+
+/* Print: only the paginated print container is shown. */
+#rl-print { display: none; }
+@media print {
+  @page { margin: 0; }
+  html, body, #root { height: auto; overflow: visible; background: #fff; }
+  #root > :not(#rl-print-host) { display: none !important; }
+  #rl-print { display: block; }
+}
+.rl-page { position: relative; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always; background: #fff; }
+.rl-page:last-child { break-after: auto; page-break-after: auto; }
+.rl-page .rl-doc { padding: 0; max-width: none; margin: 0; }
+.rl-page-no { position: absolute; bottom: 9mm; left: 0; right: 0; text-align: center; font: 9pt var(--rl-font); color: #888; }
+.copy-section { opacity: 0; }
+.group:hover .copy-section { opacity: 1; }

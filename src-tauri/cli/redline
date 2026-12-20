@@ -1,0 +1,10 @@
+#!/bin/sh
+# redline — open a Markdown file or folder in Redline.
+# Usage: redline [path]
+target="${1:-.}"
+case "$target" in /*) abs="$target" ;; *) abs="$(cd "$(dirname "$target")" && pwd)/$(basename "$target")" ;; esac
+if [ "$(uname)" = "Darwin" ]; then
+  exec open -a Redline "$abs"
+else
+  exec redline-app "$abs"
+fi
