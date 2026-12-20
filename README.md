@@ -11,7 +11,6 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - Safe: untrusted Markdown is sanitised; raw `<script>`, event handlers and `javascript:` links are stripped.
 
 ![Redline reading a document](docs/screenshots/reader.png)
-<!-- screenshot placeholder: reader view, light theme -->
 
 ## Features
 
@@ -38,7 +37,6 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - `redline` command: `redline plan.md` or `redline ./docs` opens the file or folder.
 
 ![Change highlights and diff view](docs/screenshots/changes.png)
-<!-- screenshot placeholder: change highlight + diff view -->
 
 ### Review and share (V1.1)
 - **Review mode** (⌘⇧R): select text and add a comment in the margin. Notes are stored in Redline's app data folder, keyed by file path, never in the `.md` file. They survive reloads and restarts, follow their text when the file changes, and are listed as *outdated* when their text is gone.
@@ -47,7 +45,6 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - **Standalone HTML export** (⌘⇧E): one self-contained `.html` file with styles, highlighted code, rendered diagrams, math (as MathML) and images inlined. It has a strict Content Security Policy, so it opens offline and makes no requests.
 
 ![Review notes in the margin](docs/screenshots/review.png)
-<!-- screenshot placeholder: review mode with margin notes -->
 
 ## Keyboard shortcuts
 
