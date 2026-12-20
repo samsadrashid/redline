@@ -374,3 +374,21 @@ pub fn run() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_export_refuses_markdown() {
+        let dir = std::env::temp_dir().join("redline-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.md", "b.MARKDOWN", "c.mdown"] {
+            let p = dir.join(name);
+            assert!(write_export(p.to_string_lossy().into(), "x".into()).is_err());
+            assert!(!p.exists());
+        }
+        let ok = dir.join("ok.html");
+        assert!(write_export(ok.to_string_lossy().into(), "<p>x</p>".into()).is_ok());
+    }
+}

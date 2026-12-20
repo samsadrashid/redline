@@ -39,7 +39,9 @@ export function buildStandaloneHtml(article: HTMLElement, title: string, theme: 
 <style>
 ${readerCss}
 body { margin: 0; background: var(--rl-bg); }
-math[display="block"] { display: block; margin: 0.6em 0; overflow-x: auto; }
+.rl-doc .katex-display { text-align: center; overflow: visible; }
+math { font-size: 1.1em; }
+math[display="block"] { display: block math; margin: 0.6em auto; overflow-x: auto; }
 </style>
 </head>
 <body>

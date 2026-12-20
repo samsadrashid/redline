@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, FileText, FolderOpen, GitCompareArrows, PanelLeft, Pin, Printer, Search, Settings2, X } from 'lucide-react';
-import { api, devPoll, isTauri, on, openExternal, pickFile, pickFolder, type TreeEntry } from '@/lib/api';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, FileText, FolderOpen, GitCompareArrows, MessageSquarePlus, MessageSquareText, PanelLeft, Pin, Search, Settings2, X } from 'lucide-react';
+import { api, devPoll, isTauri, on, openExternal, pickFile, pickFolder, pickSavePath, type TreeEntry } from '@/lib/api';
 import { renderMarkdown, type Rendered } from '@/lib/markdown';
 import { composeDiff, composeRead, frontMatterHtml } from '@/lib/compose';
 import { diffBlocks, type DiffEntry } from '@/lib/diff';
-import { buildTextIndex, findAll, rangeFor, renderMermaid, scrollRangeIntoView, setHighlight, type TextIndex } from '@/lib/dom';
-import { paginate, type PageSize } from '@/lib/export';
-import { basename } from '@/lib/paths';
+import { buildTextIndex, findAll, headingBefore, offsetsOf, rangeFor, renderMermaid, scrollRangeIntoView, setHighlight, styledHtml, writeRichClipboard, type TextIndex } from '@/lib/dom';
+import { anchorNote, newNote, notesAsPrComment, notesAsPrompt, type Note } from '@/lib/notes';
+import { NotesRail, type PlacedNote } from '@/components/Notes';
+import { buildStandaloneHtml, paginate, type PageSize } from '@/lib/export';
+import { basename, dirname } from '@/lib/paths';
 import { isDarkTheme, resolveTheme, useSettings, useSystemDark, type ThemeChoice } from '@/lib/settings';
 import { Sidebar, pinnedDocs, type HeadingItem } from '@/components/Sidebar';
-import { Button, Popover, Segmented } from '@/components/ui';
+import { Button, MenuItem, Popover, Segmented } from '@/components/ui';
 
 interface Version { text: string; rendered: Rendered; at: number }
 interface DocHist {
@@ -349,6 +351,153 @@ export default function App() {
     } catch (e) { notify(String(e)); }
   };
 
+  // ---------- review notes (sidecar store, never the .md file) ----------
+  const [reviewMode, setReviewMode] = useState(false);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const notesPath = useRef<string | null>(null);
+  const [activeNote, setActiveNote] = useState<string | null>(null);
+  const [selBtn, setSelBtn] = useState<{ x: number; y: number; start: number; end: number; heading: string } | null>(null);
+  const [composer, setComposer] = useState<{ y: number; start: number; end: number; heading: string; quote: string } | null>(null);
+  const [placed, setPlaced] = useState<PlacedNote[]>([]);
+  const wrapper = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    notesPath.current = null;
+    setNotes([]); setComposer(null); setSelBtn(null);
+    if (!path) return;
+    api.loadNotes(path).then(d => {
+      const list = (d as { notes?: Note[] } | null)?.notes ?? [];
+      notesPath.current = path;
+      setNotes(list);
+      if (list.length) setReviewMode(true);
+    }).catch(() => { notesPath.current = path; });
+  }, [path]);
+  const saveNotes = (next: Note[]) => {
+    setNotes(next);
+    if (path && notesPath.current === path) api.saveNotes(path, { version: 1, file: path, notes: next });
+  };
+
+  const anchored = useMemo(() => (textIndex && mode === 'read' ? notes.map(n => anchorNote(textIndex.text, n)) : []), [textIndex, notes, mode]);
+  const placeNotes = useCallback(() => {
+    const w = wrapper.current;
+    if (!w || !textIndex || mode !== 'read') { setPlaced([]); setHighlight('rl-note', []); setHighlight('rl-note-active', []); return; }
+    const top = w.getBoundingClientRect().top;
+    const out: PlacedNote[] = [], ranges: Range[] = [], act: Range[] = [];
+    for (const a of anchored) {
+      if (a.outdated) continue;
+      const r = rangeFor(textIndex, a.start, a.start + a.note.quote.length);
+      if (!r) continue;
+      ranges.push(r);
+      if (a.note.id === activeNote) act.push(r);
+      out.push({ a, y: r.getBoundingClientRect().top - top - 6 });
+    }
+    out.sort((x, y) => x.y - y.y);
+    setPlaced(out);
+    setHighlight('rl-note', reviewMode ? ranges : []);
+    setHighlight('rl-note-active', reviewMode ? act : []);
+  }, [anchored, textIndex, mode, reviewMode, activeNote]);
+  useLayoutEffect(() => { placeNotes(); }, [placeNotes, settings.width, settings.fontSize, settings.sidebar]);
+  useEffect(() => { window.addEventListener('resize', placeNotes); return () => window.removeEventListener('resize', placeNotes); }, [placeNotes]);
+
+  const onArticleMouseUp = () => {
+    if (!reviewMode || mode !== 'read' || !textIndex || !article.current || !wrapper.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { setSelBtn(null); return; }
+    const range = sel.getRangeAt(0);
+    if (!article.current.contains(range.commonAncestorContainer)) return;
+    const off = offsetsOf(textIndex, range);
+    if (!off || !textIndex.text.slice(off[0], off[1]).trim()) { setSelBtn(null); return; }
+    const rect = range.getBoundingClientRect(), w = wrapper.current.getBoundingClientRect();
+    setSelBtn({ x: rect.right - w.left, y: rect.top - w.top - 34, start: off[0], end: off[1], heading: headingBefore(article.current, range.startContainer) });
+  };
+  const startComment = () => {
+    if (!selBtn || !textIndex) return;
+    // Snap to word boundaries so quotes never cut a word in half.
+    const t = textIndex.text;
+    let { start, end } = selBtn;
+    while (start > 0 && /\w/.test(t[start - 1]) && /\w/.test(t[start])) start--;
+    while (end < t.length && /\w/.test(t[end]) && /\w/.test(t[end - 1])) end++;
+    while (start < end && /\s/.test(t[start])) start++;
+    while (end > start && /\s/.test(t[end - 1])) end--;
+    setComposer({ y: selBtn.y + 28, start, end, heading: selBtn.heading, quote: t.slice(start, end) });
+    setSelBtn(null);
+  };
+  const saveComposer = (comment: string) => {
+    if (!composer || !textIndex) return;
+    const n = newNote(textIndex.text, composer.start, composer.end, composer.heading, comment.trim());
+    saveNotes([...notes, n]);
+    setComposer(null);
+    setActiveNote(n.id);
+    window.getSelection()?.removeAllRanges();
+  };
+  const selectNote = (id: string) => {
+    setActiveNote(id);
+    const a = anchored.find(x => x.note.id === id);
+    if (a && textIndex && scroller.current && !a.outdated) { const r = rangeFor(textIndex, a.start, a.start + a.note.quote.length); if (r) scrollRangeIntoView(r, scroller.current); }
+  };
+
+  const [notesMenu, setNotesMenu] = useState(false);
+  const closeNotesMenu = useCallback(() => setNotesMenu(false), []);
+  const copyNotes = async (kind: 'prompt' | 'pr') => {
+    if (!path) return;
+    const all = textIndex ? notes.map(n => anchorNote(textIndex.text, n)) : [];
+    const text = kind === 'prompt' ? notesAsPrompt(basename(path), all) : notesAsPrComment(basename(path), all);
+    await navigator.clipboard.writeText(text);
+    setNotesMenu(false);
+    notify(kind === 'prompt' ? `Copied ${notes.length} note${notes.length === 1 ? '' : 's'} as an agent prompt.` : 'Copied as a PR comment.');
+  };
+
+  // ---------- rich copy ----------
+  /** Inline computed styles (always light colours, so pastes look right anywhere). */
+  const richHtml = (makeClone: () => Node) => {
+    const a = article.current!;
+    a.setAttribute('data-theme', 'light');
+    try { return styledHtml(a, makeClone); } finally { a.removeAttribute('data-theme'); }
+  };
+  const onArticleCopy = (e: React.ClipboardEvent) => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !article.current) return;
+    const range = sel.getRangeAt(0);
+    e.preventDefault();
+    e.clipboardData.setData('text/html', richHtml(() => range.cloneContents()));
+    e.clipboardData.setData('text/plain', sel.toString());
+  };
+  const copySection = async (id: string) => {
+    const hEl = document.getElementById(id);
+    const block = hEl?.closest<HTMLElement>('.rl-block');
+    if (!hEl || !block) return;
+    const level = Number(hEl.tagName[1]);
+    const blocks: HTMLElement[] = [block];
+    for (let n = block.nextElementSibling as HTMLElement | null; n; n = n.nextElementSibling as HTMLElement | null) {
+      const first = n.firstElementChild;
+      if (first && /^H[1-6]$/.test(first.tagName) && Number(first.tagName[1]) <= level) break;
+      if (n.classList.contains('rl-block')) blocks.push(n);
+    }
+    const html = richHtml(() => { const f = document.createDocumentFragment(); blocks.forEach(b => f.appendChild(b.cloneNode(true))); return f; });
+    await writeRichClipboard(html, blocks.map(b => b.innerText).join('\n\n'));
+    notify(`Copied “${hEl.textContent}” as rich text.`);
+  };
+
+  // ---------- standalone HTML ----------
+  const exportHtml = async () => {
+    if (!article.current || !path) return;
+    const name = basename(path).replace(/\.[^.]+$/, '');
+    const title = article.current.querySelector('h1')?.textContent?.trim() || name;
+    const html = buildStandaloneHtml(article.current, title, theme, { '--rl-font-size': `${settings.fontSize}px`, '--rl-width': `${settings.width}px` });
+    if (!isTauri) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      a.download = `${name}.html`;
+      a.click();
+      return;
+    }
+    const target = await pickSavePath(`${dirname(path)}/${name}.html`, 'html');
+    if (!target) return;
+    try { await api.writeExport(target, html); notify(`Exported ${basename(target)}`); } catch (e) { notify(String(e)); }
+  };
+  const [exportMenu, setExportMenu] = useState(false);
+  const closeExportMenu = useCallback(() => setExportMenu(false), []);
+
   // ---------- commands ----------
   const commands = useRef<Record<string, () => void>>({});
   commands.current = {
@@ -365,13 +514,16 @@ export default function App() {
     'go-back': () => goHistory(-1),
     'go-forward': () => goHistory(1),
     'install-cli': installCli,
+    'toggle-review': () => { setReviewMode(r => !r); setSelBtn(null); setComposer(null); },
+    'export-html': exportHtml,
   };
   useEffect(() => {
     let un: (() => void) | undefined;
     on<string>('menu', id => commands.current[id]?.()).then(f => (un = f));
     const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
+    const shiftKeys: Record<string, string> = { o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html' };
     const kd = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setSearchOpen(false); return; }
+      if (e.key === 'Escape') { setSearchOpen(false); setSelBtn(null); return; }
       const inField = (e.target as HTMLElement)?.closest?.('input, textarea');
       // Unmodified n / p step through changes, like a code review tool.
       if (!inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -379,7 +531,7 @@ export default function App() {
         if (e.key === 'N' || e.key === 'p') { commands.current['prev-change'](); return; }
       }
       if (isTauri || !(e.metaKey || e.ctrlKey) || e.altKey) return; // Tauri: native menu accelerators
-      const id = e.shiftKey ? ({ o: 'open-folder', O: 'open-folder' } as Record<string, string>)[e.key] : keys[e.key];
+      const id = e.shiftKey ? shiftKeys[e.key] : keys[e.key];
       if (id) { e.preventDefault(); commands.current[id]?.(); }
     };
     window.addEventListener('keydown', kd);
@@ -444,8 +596,26 @@ export default function App() {
             <div className="mx-1 h-5 border-l hairline" />
           </div>
         )}
+        {path && (
+          <div className="relative flex items-center">
+            <Button title="Review mode: select text to add a note (⌘⇧R)" on={reviewMode} onClick={() => commands.current['toggle-review']()}>
+              <MessageSquareText size={15} />{notes.length > 0 && <span className="tabular-nums">{notes.length}</span>}
+            </Button>
+            {notes.length > 0 && <Button title="Copy notes" onClick={() => setNotesMenu(o => !o)} className="min-w-5 px-0.5"><ChevronDown size={12} /></Button>}
+            <Popover open={notesMenu} onClose={closeNotesMenu} className="right-0 top-9 w-[230px] p-1 text-[13px]">
+              <MenuItem onClick={() => copyNotes('prompt')}>Copy as prompt</MenuItem>
+              <MenuItem onClick={() => copyNotes('pr')}>Copy as PR comment</MenuItem>
+            </Popover>
+          </div>
+        )}
         <Button title="Find (⌘F)" onClick={openSearch} disabled={!path}><Search size={15} /></Button>
-        <Button title="Export PDF (⌘P)" onClick={exportPdf} disabled={!path}><Printer size={15} /></Button>
+        <div className="relative">
+          <Button title="Export" onClick={() => setExportMenu(o => !o)} disabled={!path} on={exportMenu}><Download size={15} /></Button>
+          <Popover open={exportMenu} onClose={closeExportMenu} className="right-0 top-9 w-[250px] p-1 text-[13px]">
+            <MenuItem hint="⌘P" onClick={() => { setExportMenu(false); exportPdf(); }}>Export PDF…</MenuItem>
+            <MenuItem hint="⌘⇧E" onClick={() => { setExportMenu(false); exportHtml(); }}>Export standalone HTML…</MenuItem>
+          </Popover>
+        </div>
         <div className="relative">
           <Button title="Appearance" onClick={() => setSettingsOpen(o => !o)} on={settingsOpen}><Settings2 size={15} /></Button>
           <Popover open={settingsOpen} onClose={closeSettings} className="right-0 top-9 w-[300px] space-y-3 p-4 text-[13px]">
@@ -468,7 +638,7 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         {settings.sidebar && (path || folder) && (
-          <Sidebar key={folder ?? 'nofolder'} folder={folder} tree={tree} current={path} dirty={dirty} headings={headings} activeHeading={activeHeading} onOpen={p => openFile(p)} onJump={jumpTo} onCopySection={() => {}} />
+          <Sidebar key={folder ?? 'nofolder'} folder={folder} tree={tree} current={path} dirty={dirty} headings={headings} activeHeading={activeHeading} onOpen={p => openFile(p)} onJump={jumpTo} onCopySection={copySection} />
         )}
         <main className="relative min-w-0 flex-1">
           {searchOpen && (
@@ -489,9 +659,22 @@ export default function App() {
           )}
           <div ref={scroller} className="h-full overflow-y-auto">
             {path ? (
-              <div ref={article} className="rl-doc" onClick={onArticleClick}
-                style={{ '--rl-font-size': `${settings.fontSize}px`, '--rl-width': `${settings.width}px` } as React.CSSProperties}
-                dangerouslySetInnerHTML={{ __html: html }} />
+              <div ref={wrapper} className="relative min-h-full" style={{ paddingRight: reviewMode && mode === 'read' ? 290 : 0 }}>
+                <div ref={article} className="rl-doc" onClick={onArticleClick} onMouseUp={onArticleMouseUp} onCopy={onArticleCopy}
+                  style={{ '--rl-font-size': `${settings.fontSize}px`, '--rl-width': `${settings.width}px` } as React.CSSProperties}
+                  dangerouslySetInnerHTML={{ __html: html }} />
+                {reviewMode && mode === 'read' && (
+                  <NotesRail placed={placed} outdated={anchored.filter(a => a.outdated)} activeId={activeNote} composer={composer}
+                    onSave={saveComposer} onCancel={() => setComposer(null)} onSelect={selectNote}
+                    onDelete={id => saveNotes(notes.filter(n => n.id !== id))}
+                    onEdit={(id, c) => saveNotes(notes.map(n => (n.id === id ? { ...n, comment: c } : n)))} />
+                )}
+                {selBtn && (
+                  <Button accent className="absolute z-20 shadow-md" style={{ left: Math.max(8, selBtn.x - 90), top: Math.max(0, selBtn.y) }} onMouseDown={e => e.preventDefault()} onClick={startComment}>
+                    <MessageSquarePlus size={14} /> Comment
+                  </Button>
+                )}
+              </div>
             ) : folder ? (
               <div className="muted grid h-full place-items-center text-sm">Choose a document from the sidebar.</div>
             ) : (

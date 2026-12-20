@@ -69,3 +69,19 @@ describe('renderMarkdown', () => {
     expect(r.blocks[0].html).not.toContain('<img');
   });
 });
+
+describe('standalone HTML export', () => {
+  it('is self-contained: no scripts, strict CSP, no UI chrome or change marks', async () => {
+    const { buildStandaloneHtml } = await import('./export');
+    const el = document.createElement('div');
+    el.innerHTML = '<div class="rl-block rl-change rl-flash" data-chg="0"><div class="rl-code"><button class="rl-copy" data-noanchor="true">Copy</button><pre>x</pre></div></div><div class="rl-removed-marker" data-noanchor="true"></div>';
+    const html = buildStandaloneHtml(el, 'T', 'light', {});
+    expect(html).toContain("default-src 'none'");
+    expect(html).not.toMatch(/<script/i);
+    const body = html.slice(html.indexOf('<main'));
+    expect(body).toContain('<pre>x</pre>');
+    expect(body).not.toContain('rl-copy');
+    expect(body).not.toContain('rl-removed-marker');
+    expect(body).not.toContain('rl-change');
+  });
+});

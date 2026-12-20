@@ -6,6 +6,7 @@ export interface TextIndex {
   nodes: { node: Text; start: number }[];
 }
 
+const BLOCK_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, dt, dd, figcaption, summary, .rl-block';
 const SKIP_SELECTOR = '[data-noanchor], .rl-removed-marker, svg, .katex-mathml, style, script';
 
 /** Concatenated text of a container (skipping UI chrome), with node offsets. */
@@ -15,7 +16,13 @@ export function buildTextIndex(root: HTMLElement): TextIndex {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: n => (n.parentElement?.closest(SKIP_SELECTOR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
+  let lastBlock: Element | null = null;
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    // Separate block-level elements with a newline so words never run together
+    // across blocks (e.g. a heading and the paragraph after it).
+    const block = n.parentElement?.closest(BLOCK_SELECTOR) ?? null;
+    if (lastBlock && block !== lastBlock && text && !text.endsWith('\n')) text += '\n';
+    lastBlock = block;
     nodes.push({ node: n, start: text.length });
     text += n.data;
   }
@@ -160,7 +167,7 @@ export function styledHtml(scope: Element, makeClone: () => Node): string {
     const parts: string[] = [];
     for (const p of INLINE_PROPS) {
       const v = cs.getPropertyValue(p);
-      if (!v || v === 'normal' || v === 'none' || v === '0px' || v === 'rgba(0, 0, 0, 0)' || v === 'start') continue;
+      if (!v || v === 'normal' || v === 'none' || v.startsWith('0px') || v === 'rgba(0, 0, 0, 0)' || v === 'start') continue;
       if (p === 'font-family' && !/^(CODE|PRE|SPAN)$/.test(el.tagName)) continue;
       parts.push(`${p}:${v}`);
     }

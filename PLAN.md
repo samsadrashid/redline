@@ -27,8 +27,8 @@ Free, offline Markdown reader for reviewing AI-written docs. Displays, never edi
 - [x] Checklist: script rewrites doc repeatedly; verify highlights, diff, nav, dots; CLI open
 
 ## Milestone 3 — V1.1: review and share
-- [ ] Review mode: select text → margin note; sidecar store in app data; re-anchor; outdated
-- [ ] Copy as prompt / Copy as PR comment
-- [ ] Rich copy of selection or section
-- [ ] Standalone self-contained HTML export
-- [ ] Checklist: notes re-anchor, prompt output reads well, rich paste, offline HTML
+- [x] Review mode: select text → margin note; sidecar store in app data; re-anchor; outdated
+- [x] Copy as prompt / Copy as PR comment
+- [x] Rich copy of selection or section
+- [x] Standalone self-contained HTML export
+- [x] Checklist: notes re-anchor, prompt output reads well, rich paste, offline HTML
