@@ -1,89 +1,192 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, FileText, FolderOpen, PanelLeft, Printer, Search, Settings2, X } from 'lucide-react';
-import { api, devPoll, isTauri, on, openExternal, pickFile } from '@/lib/api';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, FileText, FolderOpen, GitCompareArrows, PanelLeft, Pin, Printer, Search, Settings2, X } from 'lucide-react';
+import { api, devPoll, isTauri, on, openExternal, pickFile, pickFolder, type TreeEntry } from '@/lib/api';
 import { renderMarkdown, type Rendered } from '@/lib/markdown';
-import { frontMatterHtml } from '@/lib/compose';
+import { composeDiff, composeRead, frontMatterHtml } from '@/lib/compose';
+import { diffBlocks, type DiffEntry } from '@/lib/diff';
 import { buildTextIndex, findAll, rangeFor, renderMermaid, scrollRangeIntoView, setHighlight, type TextIndex } from '@/lib/dom';
 import { paginate, type PageSize } from '@/lib/export';
 import { basename } from '@/lib/paths';
 import { isDarkTheme, resolveTheme, useSettings, useSystemDark, type ThemeChoice } from '@/lib/settings';
-import { Sidebar, type HeadingItem } from '@/components/Sidebar';
+import { Sidebar, pinnedDocs, type HeadingItem } from '@/components/Sidebar';
 import { Button, Popover, Segmented } from '@/components/ui';
 
-interface Doc { path: string; text: string; rendered: Rendered }
+interface Version { text: string; rendered: Rendered; at: number }
+interface DocHist {
+  versions: Version[];
+  pinned: Version | null;
+  /** Diff of the newest version against the one shown before it (for highlights). */
+  lastEntries: DiffEntry[] | null;
+  flash: boolean;
+}
+type DiffBase = 'last' | 'open' | 'pinned';
+type ScrollIntent = { kind: 'keep' } | { kind: 'restore'; top: number } | { kind: 'top' } | { kind: 'frag'; id: string };
+
+const MAX_VERSIONS = 30;
+const FLASH_MS = 4500;
+const inside = (p: string, dir: string | null) => !!dir && (p.startsWith(dir + '/') || p.startsWith(dir + '\\'));
+const flatFiles = (t: TreeEntry[]): string[] => t.flatMap(e => (e.is_dir ? flatFiles(e.children) : [e.path]));
+const allSame = (r: Rendered): DiffEntry[] => r.blocks.map(b => ({ kind: 'same', block: b }));
+const timeAgo = (t: number) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : new Date(t).toLocaleTimeString(); };
 
 export default function App() {
   const [settings, update] = useSettings();
   const systemDark = useSystemDark();
   const theme = resolveTheme(settings.theme, systemDark);
-  const [doc, setDoc] = useState<Doc | null>(null);
+  const hist = useRef(new Map<string, DocHist>());
+  const [path, setPath] = useState<string | null>(null);
+  const [rev, setRev] = useState(0);
+  const bump = () => setRev(r => r + 1);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLDivElement>(null);
-  const savedScroll = useRef<{ path: string; top: number } | null>(null);
-  const docRef = useRef<Doc | null>(null);
-  docRef.current = doc;
+  const scrollIntent = useRef<ScrollIntent>({ kind: 'top' });
+  const pathRef = useRef<string | null>(null);
+  pathRef.current = path;
+
+  // folder mode
+  const [folder, setFolder] = useState<string | null>(null);
+  const [tree, setTree] = useState<TreeEntry[]>([]);
+  const [dirty, setDirty] = useState<Set<string>>(new Set());
+  const folderRef = useRef<string | null>(null);
+  folderRef.current = folder;
+  const treeRef = useRef<TreeEntry[]>([]);
+  treeRef.current = tree;
+
+  // navigation history
+  const nav = useRef<{ stack: string[]; idx: number }>({ stack: [], idx: -1 });
+
+  // view state
+  const [mode, setMode] = useState<'read' | 'diff'>('read');
+  const [diffBase, setDiffBase] = useState<DiffBase>('last');
 
   const notify = useCallback((msg: string) => { setToast(msg); setTimeout(() => setToast(t => (t === msg ? null : t)), 3500); }, []);
-
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   // ---------- loading ----------
-  const render = useCallback((text: string, path: string) =>
-    renderMarkdown(text, { filePath: path, allowRemoteImages: settings.allowRemoteImages, readImage: api.readImage }), [settings.allowRemoteImages]);
+  const render = useCallback((text: string, p: string) =>
+    renderMarkdown(text, { filePath: p, allowRemoteImages: settings.allowRemoteImages, readImage: api.readImage }), [settings.allowRemoteImages]);
 
   const loadSeq = useRef(0);
-  const loadFile = useCallback(async (path: string, reason: 'open' | 'reload') => {
+  const flashTimer = useRef<number>(0);
+  /** Read a file, add a version if it changed, and show it. */
+  const loadFile = useCallback(async (p: string, reason: 'open' | 'reload', frag?: string) => {
     const seq = ++loadSeq.current;
     let text: string;
-    try { text = await api.readText(path); } catch (e) {
-      if (reason === 'reload') { notify(`${basename(path)} is missing or unreadable — showing the last version.`); return; }
+    try { text = await api.readText(p); } catch (e) {
+      if (reason === 'reload') { notify(`${basename(p)} is missing or unreadable — showing the last version.`); return; }
       setError(String(e)); return;
     }
-    const prev = docRef.current;
-    if (reason === 'reload' && prev?.path === path && prev.text === text) return;
-    const rendered = await render(text, path);
-    if (seq !== loadSeq.current) return; // a newer load superseded this one
-    if (reason === 'reload' && scroller.current) savedScroll.current = { path, top: scroller.current.scrollTop };
-    else savedScroll.current = null;
+    const h = hist.current.get(p) ?? { versions: [], pinned: null, lastEntries: null, flash: false };
+    const last = h.versions.at(-1);
+    if (last && last.text === text) {
+      if (reason === 'reload') return;
+      h.flash = false; // re-opened unchanged
+    } else {
+      const rendered = await render(text, p);
+      if (seq !== loadSeq.current) return; // superseded
+      h.versions.push({ text, rendered, at: Date.now() });
+      if (h.versions.length > MAX_VERSIONS) h.versions.splice(1, 1); // keep the "when opened" version
+      h.lastEntries = last ? diffBlocks(last.rendered.blocks, rendered.blocks) : null;
+      h.flash = !!last;
+      if (last) {
+        clearTimeout(flashTimer.current);
+        flashTimer.current = window.setTimeout(() => { h.flash = false; scrollIntent.current = { kind: 'restore', top: scroller.current?.scrollTop ?? 0 }; bump(); }, FLASH_MS);
+      }
+    }
+    if (seq !== loadSeq.current) return;
+    hist.current.set(p, h);
+    const same = pathRef.current === p;
+    scrollIntent.current = frag ? { kind: 'frag', id: frag } : same ? { kind: 'restore', top: scroller.current?.scrollTop ?? 0 } : { kind: 'top' };
     setError(null);
-    setDoc({ path, text, rendered });
-    document.title = `${basename(path)} — Redline`;
+    setPath(p);
+    setDirty(d => { if (!d.has(p)) return d; const n = new Set(d); n.delete(p); return n; });
+    document.title = `${basename(p)} — Redline`;
+    bump();
   }, [render, notify]);
 
-  const openPath = useCallback(async (path: string) => {
-    const kind = await api.pathKind(path);
-    if (kind === 'missing') { notify(`Not found: ${path}`); return; }
-    if (kind === 'dir') { notify('Folder mode arrives in V1.'); return; }
-    const old = docRef.current?.path;
-    if (old && old !== path) api.unwatch(old);
-    await loadFile(path, 'open');
-    api.watch(path);
-  }, [loadFile, notify]);
-
-  // re-render when remote image permission changes
-  useEffect(() => { const d = docRef.current; if (d) render(d.text, d.path).then(r => setDoc({ ...d, rendered: r })); }, [render]);
-
-  // live reload
-  useEffect(() => {
-    let un: (() => void) | undefined;
-    on<string[]>('fs-change', paths => { const d = docRef.current; if (d && paths.includes(d.path)) setTimeout(() => loadFile(d.path, 'reload'), 60); }).then(f => (un = f));
-    const stop = devPoll(() => (docRef.current ? [docRef.current.path] : []), paths => { const d = docRef.current; if (d && paths.includes(d.path)) loadFile(d.path, 'reload'); });
-    return () => { un?.(); stop(); };
+  const openFile = useCallback(async (p: string, opts: { push?: boolean; frag?: string } = {}) => {
+    const old = pathRef.current;
+    const f = folderRef.current;
+    if (old && old !== p && !inside(old, f)) api.unwatch(old);
+    await loadFile(p, 'open', opts.frag);
+    if (!inside(p, f)) api.watch(p);
+    if (opts.push !== false && nav.current.stack[nav.current.idx] !== p) {
+      nav.current.stack = nav.current.stack.slice(0, nav.current.idx + 1).concat(p);
+      nav.current.idx = nav.current.stack.length - 1;
+    }
+    setMode(m => (old !== p ? 'read' : m));
   }, [loadFile]);
 
-  // initial / external open requests (file association, CLI, second instance)
+  const refreshTree = useCallback(async () => {
+    const f = folderRef.current;
+    if (f) setTree(await api.listTree(f));
+  }, []);
+
+  const openFolder = useCallback(async (dir: string) => {
+    if (folderRef.current) api.unwatch(folderRef.current);
+    setFolder(dir);
+    folderRef.current = dir;
+    const t = await api.listTree(dir);
+    setTree(t);
+    setDirty(new Set());
+    api.watch(dir);
+    update({ sidebar: true });
+    const first = pinnedDocs(t)[0]?.path ?? flatFiles(t)[0];
+    if (first) openFile(first);
+  }, [openFile, update]);
+
+  const openPath = useCallback(async (raw: string) => {
+    const p = raw.length > 1 ? raw.replace(/[\\/]+$/, '') : raw;
+    const kind = await api.pathKind(p);
+    if (kind === 'missing') { notify(`Not found: ${p}`); return; }
+    if (kind === 'dir') openFolder(p);
+    else openFile(p);
+  }, [openFile, openFolder, notify]);
+
+  // re-render all versions of the current doc when remote-image permission changes
+  const firstRender = useRef(true);
   useEffect(() => {
-    const drain = async () => { const ps = await api.takePendingOpen(); if (ps.length) openPath(ps[ps.length - 1]); };
+    if (firstRender.current) { firstRender.current = false; return; }
+    const p = pathRef.current, h = p ? hist.current.get(p) : null;
+    if (!p || !h) return;
+    Promise.all(h.versions.map(async v => { v.rendered = await render(v.text, p); })).then(() => { scrollIntent.current = { kind: 'restore', top: scroller.current?.scrollTop ?? 0 }; bump(); });
+  }, [render]);
+
+  // file system changes (live reload, changed dots, new files)
+  const treeTimer = useRef(0);
+  const onFsChange = useCallback((paths: string[]) => {
+    const cur = pathRef.current, f = folderRef.current;
+    const uniq = [...new Set(paths)];
+    if (cur && uniq.includes(cur)) setTimeout(() => loadFile(cur, 'reload'), 60);
+    if (f) {
+      const others = uniq.filter(p => p !== cur && inside(p, f));
+      if (others.length) setDirty(d => { const n = new Set(d); others.forEach(p => n.add(p)); return n; });
+      clearTimeout(treeTimer.current);
+      treeTimer.current = window.setTimeout(refreshTree, 300);
+    }
+  }, [loadFile, refreshTree]);
+  useEffect(() => {
+    let un: (() => void) | undefined;
+    on<string[]>('fs-change', onFsChange).then(f => (un = f));
+    const stop = devPoll(() => [...new Set([...(pathRef.current ? [pathRef.current] : []), ...flatFiles(treeRef.current)])], onFsChange);
+    return () => { un?.(); stop(); };
+  }, [onFsChange]);
+
+  // initial / external open requests (file association, CLI, second instance)
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
+  useEffect(() => {
+    const drain = async () => { const ps = await api.takePendingOpen(); if (ps.length) openPathRef.current(ps[ps.length - 1]); };
     drain();
     let un: (() => void) | undefined;
     on('open-paths', drain).then(f => (un = f));
     const q = new URLSearchParams(location.search).get('open');
-    if (!isTauri && q) openPath(q);
+    if (!isTauri && q) openPathRef.current(q);
     return () => un?.();
-  }, [openPath]);
+  }, []);
 
   // drag and drop
   useEffect(() => {
@@ -93,27 +196,62 @@ export default function App() {
       const p = ev.payload;
       if (p.type === 'enter' || p.type === 'over') setDragging(true);
       else if (p.type === 'leave') setDragging(false);
-      else if (p.type === 'drop') { setDragging(false); if (p.paths[0]) openPath(p.paths[0]); }
+      else if (p.type === 'drop') { setDragging(false); if (p.paths[0]) openPathRef.current(p.paths[0]); }
     })).then(f => (un = f));
     return () => un?.();
-  }, [openPath]);
+  }, []);
 
   // ---------- view html ----------
+  const h = path ? hist.current.get(path) : undefined;
+  const cur = h?.versions.at(-1);
+  const diffBaseVersion = useMemo(() => {
+    if (!h) return null;
+    if (diffBase === 'pinned') return h.pinned;
+    if (diffBase === 'open') return h.versions.length > 1 ? h.versions[0] : null;
+    return h.versions.length > 1 ? h.versions[h.versions.length - 2] : null;
+  }, [h, diffBase, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const html = useMemo(() => {
-    if (!doc) return '';
-    return frontMatterHtml(doc.rendered.frontMatter, doc.rendered.frontMatterError) + doc.rendered.blocks.map(b => `<div class="rl-block">${b.html}</div>`).join('');
-  }, [doc]);
+    if (!h || !cur) return '';
+    const fm = frontMatterHtml(cur.rendered.frontMatter, cur.rendered.frontMatterError);
+    if (mode === 'diff') {
+      const entries = diffBaseVersion ? diffBlocks(diffBaseVersion.rendered.blocks, cur.rendered.blocks) : allSame(cur.rendered);
+      return fm + composeDiff(entries);
+    }
+    return fm + composeRead(h.lastEntries ?? allSame(cur.rendered), h.flash);
+  }, [h, cur, mode, diffBaseVersion, rev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [headings, setHeadings] = useState<HeadingItem[]>([]);
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
   const [textIndex, setTextIndex] = useState<TextIndex | null>(null);
+  const [changeEls, setChangeEls] = useState<HTMLElement[]>([]);
+  const [changeIdx, setChangeIdx] = useState(-1);
 
   useLayoutEffect(() => {
     const a = article.current, s = scroller.current;
     if (!a || !s) return;
-    if (savedScroll.current && savedScroll.current.path === doc?.path) s.scrollTop = savedScroll.current.top;
-    else s.scrollTop = 0;
-    setHeadings(Array.from(a.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id]')).map(h => ({ id: h.id, text: h.textContent ?? '', level: Number(h.tagName[1]) })));
+    const intent = scrollIntent.current;
+    if (intent.kind === 'top') s.scrollTop = 0;
+    else if (intent.kind === 'restore') s.scrollTop = intent.top;
+    else if (intent.kind === 'frag') {
+      const el = document.getElementById(intent.id) ?? document.getElementById('user-content-' + intent.id);
+      if (el) s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - 16; else s.scrollTop = 0;
+    }
+    scrollIntent.current = { kind: 'keep' };
+    // WebKit can move the scroll position after a large innerHTML swap (and as
+    // diagrams/images settle). Hold the intended position briefly unless the user scrolls.
+    if (intent.kind !== 'keep') {
+      const target = s.scrollTop;
+      let alive = true;
+      const stop = () => { alive = false; };
+      ['wheel', 'keydown', 'mousedown', 'touchstart'].forEach(ev => s.addEventListener(ev, stop, { once: true, passive: true }));
+      const until = performance.now() + 900;
+      const hold = () => { if (!alive) return; if (Math.abs(s.scrollTop - target) > 1) s.scrollTop = target; if (performance.now() < until) requestAnimationFrame(hold); };
+      requestAnimationFrame(hold);
+    }
+    setHeadings(Array.from(a.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id],h4[id]')).filter(x => !x.closest('.rl-diff-removed')).map(x => ({ id: x.id, text: x.textContent ?? '', level: Number(x.tagName[1]) })));
+    setChangeEls(Array.from(a.querySelectorAll<HTMLElement>('[data-chg]')));
+    setChangeIdx(-1);
     setTextIndex(buildTextIndex(a));
     renderMermaid(a, isDarkTheme(theme)).then(() => setTextIndex(buildTextIndex(a)));
   }, [html]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -132,12 +270,12 @@ export default function App() {
     if (!s) return;
     const f = () => {
       const top = s.getBoundingClientRect().top + 80;
-      let cur: string | null = null;
-      for (const h of headings) {
-        const el = document.getElementById(h.id);
-        if (el && el.getBoundingClientRect().top <= top) cur = h.id; else if (el) break;
+      let c: string | null = null;
+      for (const x of headings) {
+        const el = document.getElementById(x.id);
+        if (el && el.getBoundingClientRect().top <= top) c = x.id; else if (el) break;
       }
-      setActiveHeading(cur ?? headings[0]?.id ?? null);
+      setActiveHeading(c ?? headings[0]?.id ?? null);
     };
     f();
     s.addEventListener('scroll', f, { passive: true });
@@ -147,6 +285,18 @@ export default function App() {
   const jumpTo = (id: string) => {
     const el = document.getElementById(id) ?? document.getElementById('user-content-' + id);
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  // ---------- change navigation ----------
+  const gotoChange = (d: number) => {
+    if (!changeEls.length) return;
+    const i = changeIdx < 0 ? (d > 0 ? 0 : changeEls.length - 1) : (changeIdx + d + changeEls.length) % changeEls.length;
+    setChangeIdx(i);
+    const el = changeEls[i];
+    changeEls.forEach(e => e.classList.remove('rl-nav-target'));
+    el.classList.add('rl-nav-target');
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => el.classList.remove('rl-nav-target'), 1600);
   };
 
   // ---------- search ----------
@@ -160,16 +310,16 @@ export default function App() {
     const i = Math.min(current, matches.length - 1);
     const ranges = matches.map(([s, e]) => rangeFor(textIndex, s, e)).filter((r): r is Range => !!r);
     setHighlight('rl-search', ranges);
-    const cur = ranges[i];
-    setHighlight('rl-search-current', cur ? [cur] : []);
-    if (cur && scroller.current) scrollRangeIntoView(cur, scroller.current);
+    const c = ranges[i];
+    setHighlight('rl-search-current', c ? [c] : []);
+    if (c && scroller.current) scrollRangeIntoView(c, scroller.current);
   }, [matches, current, textIndex]);
   const openSearch = () => { setSearchOpen(true); setTimeout(() => searchInput.current?.select(), 0); };
   const step = (d: number) => matches.length && setCurrent(c => (c + d + matches.length) % matches.length);
 
   // ---------- exports ----------
   const exportPdf = async () => {
-    if (!article.current || !doc) return;
+    if (!article.current || !path) return;
     document.getElementById('rl-print-host')?.remove();
     const host = paginate(article.current, settings.pageSize as PageSize, settings.pageNumbers, settings.fontSize);
     window.addEventListener('afterprint', () => host.remove(), { once: true });
@@ -177,24 +327,59 @@ export default function App() {
     await api.print();
   };
 
+  const pinSnapshot = () => {
+    if (!h || !cur) return;
+    h.pinned = cur;
+    setDiffBase('pinned');
+    notify('Snapshot pinned — the diff view can now compare against it.');
+    bump();
+  };
+
+  const goHistory = (d: number) => {
+    const n = nav.current, i = n.idx + d;
+    if (i < 0 || i >= n.stack.length) return;
+    n.idx = i;
+    openFile(n.stack[i], { push: false });
+  };
+
+  const installCli = async () => {
+    try {
+      const where = await api.installCli();
+      notify(where.includes('/.local/bin') ? `Installed ${where}. Make sure ~/.local/bin is on your PATH.` : `Installed ${where}. Try: redline README.md`);
+    } catch (e) { notify(String(e)); }
+  };
+
   // ---------- commands ----------
   const commands = useRef<Record<string, () => void>>({});
   commands.current = {
     'open-file': async () => { const p = await pickFile(); if (p) openPath(p); },
+    'open-folder': async () => { const p = await pickFolder(); if (p) openFolder(p); },
     'export-pdf': exportPdf,
     find: openSearch,
     'toggle-sidebar': () => update({ sidebar: !settings.sidebar }),
     'zoom-in': () => update({ fontSize: Math.min(26, settings.fontSize + 1) }),
     'zoom-out': () => update({ fontSize: Math.max(11, settings.fontSize - 1) }),
+    'toggle-diff': () => { scrollIntent.current = { kind: 'restore', top: scroller.current?.scrollTop ?? 0 }; setMode(m => (m === 'diff' ? 'read' : 'diff')); },
+    'next-change': () => gotoChange(1),
+    'prev-change': () => gotoChange(-1),
+    'go-back': () => goHistory(-1),
+    'go-forward': () => goHistory(1),
+    'install-cli': installCli,
   };
   useEffect(() => {
     let un: (() => void) | undefined;
     on<string>('menu', id => commands.current[id]?.()).then(f => (un = f));
-    const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out' };
+    const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
     const kd = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setSearchOpen(false); return; }
-      if (isTauri || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return; // Tauri: native menu accelerators
-      const id = keys[e.key];
+      const inField = (e.target as HTMLElement)?.closest?.('input, textarea');
+      // Unmodified n / p step through changes, like a code review tool.
+      if (!inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'n') { commands.current['next-change'](); return; }
+        if (e.key === 'N' || e.key === 'p') { commands.current['prev-change'](); return; }
+      }
+      if (isTauri || !(e.metaKey || e.ctrlKey) || e.altKey) return; // Tauri: native menu accelerators
+      const id = e.shiftKey ? ({ o: 'open-folder', O: 'open-folder' } as Record<string, string>)[e.key] : keys[e.key];
       if (id) { e.preventDefault(); commands.current[id]?.(); }
     };
     window.addEventListener('keydown', kd);
@@ -217,22 +402,50 @@ export default function App() {
     const href = a.getAttribute('href') ?? '';
     e.preventDefault();
     if (a.dataset.external) openExternal(href);
-    else if (a.dataset.mdLink) openPath(a.dataset.mdLink);
-    else if (href.startsWith('#')) jumpTo(decodeURIComponent(href.slice(1)));
+    else if (a.dataset.mdLink) {
+      const target = a.dataset.mdLink, frag = a.dataset.frag || undefined;
+      if (target === pathRef.current) { if (frag) jumpTo(frag); }
+      else api.pathKind(target).then(k => (k === 'file' ? openFile(target, { frag }) : notify(`Linked file not found: ${basename(target)}`)));
+    } else if (href.startsWith('#')) jumpTo(decodeURIComponent(href.slice(1)));
   };
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const changeCount = changeEls.length;
+  const canBack = nav.current.idx > 0, canFwd = nav.current.idx < nav.current.stack.length - 1;
 
   return (
     <div className="flex h-full flex-col">
       <header className="chrome flex h-11 flex-none items-center gap-1 border-b px-2" data-tauri-drag-region>
         <Button title="Toggle sidebar (⌘\)" onClick={() => commands.current['toggle-sidebar']()}><PanelLeft size={16} /></Button>
+        <Button title="Back (⌘⌥←)" disabled={!canBack} onClick={() => goHistory(-1)}><ArrowLeft size={15} /></Button>
+        <Button title="Forward (⌘⌥→)" disabled={!canFwd} onClick={() => goHistory(1)}><ArrowRight size={15} /></Button>
         <div className="mx-2 flex min-w-0 flex-1 items-center gap-2 text-[13px]" data-tauri-drag-region>
-          <span className="truncate font-semibold" data-tauri-drag-region>{doc ? basename(doc.path) : 'Redline'}</span>
+          <span className="truncate font-semibold" data-tauri-drag-region title={path ?? ''}>{path ? basename(path) : 'Redline'}</span>
+          {cur && h && h.versions.length > 1 && <span className="muted flex-none text-[11.5px]" data-tauri-drag-region>v{h.versions.length} · updated {timeAgo(cur.at)}</span>}
         </div>
-        <Button title="Find (⌘F)" onClick={openSearch} disabled={!doc}><Search size={15} /></Button>
-        <Button title="Export PDF (⌘P)" onClick={exportPdf} disabled={!doc}><Printer size={15} /></Button>
+        {path && (
+          <div className="flex items-center gap-0.5">
+            <span className="muted mr-1 text-[12px] tabular-nums" title="Changes in this view">
+              {changeCount ? <><b style={{ color: 'var(--rl-red)' }}>{changeCount}</b> change{changeCount > 1 ? 's' : ''}</> : 'No changes'}
+            </span>
+            <Button title="Previous change (⌘[ or p)" disabled={!changeCount} onClick={() => gotoChange(-1)}><ChevronUp size={15} /></Button>
+            <Button title="Next change (⌘] or n)" disabled={!changeCount} onClick={() => gotoChange(1)}><ChevronDown size={15} /></Button>
+            <div className="mx-1 h-5 border-l hairline" />
+            <Button title="Diff view (⌘D)" on={mode === 'diff'} onClick={() => commands.current['toggle-diff']()}><GitCompareArrows size={15} /> Diff</Button>
+            {mode === 'diff' && (
+              <select className="field h-7 py-0 text-[12px]" value={diffBase} onChange={e => { scrollIntent.current = { kind: 'restore', top: scroller.current?.scrollTop ?? 0 }; setDiffBase(e.target.value as DiffBase); }} title="Compare against">
+                <option value="last">since last reload</option>
+                <option value="open">since opened</option>
+                <option value="pinned" disabled={!h?.pinned}>since pinned snapshot</option>
+              </select>
+            )}
+            <Button title="Pin a snapshot of this version to diff against later" on={!!h?.pinned && h.pinned === cur} onClick={pinSnapshot}><Pin size={14} /></Button>
+            <div className="mx-1 h-5 border-l hairline" />
+          </div>
+        )}
+        <Button title="Find (⌘F)" onClick={openSearch} disabled={!path}><Search size={15} /></Button>
+        <Button title="Export PDF (⌘P)" onClick={exportPdf} disabled={!path}><Printer size={15} /></Button>
         <div className="relative">
           <Button title="Appearance" onClick={() => setSettingsOpen(o => !o)} on={settingsOpen}><Settings2 size={15} /></Button>
           <Popover open={settingsOpen} onClose={closeSettings} className="right-0 top-9 w-[300px] space-y-3 p-4 text-[13px]">
@@ -248,13 +461,14 @@ export default function App() {
               <div className="flex items-center justify-between"><Segmented<PageSize> value={settings.pageSize} onChange={v => update({ pageSize: v })} options={[{ value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }]} />
                 <label className="flex items-center gap-2"><input type="checkbox" checked={settings.pageNumbers} onChange={e => update({ pageNumbers: e.target.checked })} className="accent-[#E72E2E]" />Page numbers</label></div>
             </div>
+            {isTauri && <div className="border-t pt-3 hairline"><Button className="w-full justify-start" onClick={installCli}>Install “redline” command in PATH…</Button></div>}
           </Popover>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {settings.sidebar && doc && (
-          <Sidebar folder={null} tree={[]} current={doc.path} dirty={new Set()} headings={headings} activeHeading={activeHeading} onOpen={openPath} onJump={jumpTo} onCopySection={() => {}} />
+        {settings.sidebar && (path || folder) && (
+          <Sidebar key={folder ?? 'nofolder'} folder={folder} tree={tree} current={path} dirty={dirty} headings={headings} activeHeading={activeHeading} onOpen={p => openFile(p)} onJump={jumpTo} onCopySection={() => {}} />
         )}
         <main className="relative min-w-0 flex-1">
           {searchOpen && (
@@ -268,24 +482,31 @@ export default function App() {
               <Button title="Close (Esc)" onClick={() => setSearchOpen(false)}><X size={15} /></Button>
             </div>
           )}
+          {mode === 'diff' && !diffBaseVersion && path && (
+            <div className="muted absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-md border px-3 py-1 text-xs hairline" style={{ background: 'var(--rl-bg)' }}>
+              {diffBase === 'pinned' ? 'No pinned snapshot yet — use the pin button.' : 'No earlier version yet this session. Changes appear here when the file is saved.'}
+            </div>
+          )}
           <div ref={scroller} className="h-full overflow-y-auto">
-            {doc ? (
+            {path ? (
               <div ref={article} className="rl-doc" onClick={onArticleClick}
                 style={{ '--rl-font-size': `${settings.fontSize}px`, '--rl-width': `${settings.width}px` } as React.CSSProperties}
                 dangerouslySetInnerHTML={{ __html: html }} />
+            ) : folder ? (
+              <div className="muted grid h-full place-items-center text-sm">Choose a document from the sidebar.</div>
             ) : (
-              <Welcome error={error} onOpen={() => commands.current['open-file']()} />
+              <Welcome error={error} onOpen={() => commands.current['open-file']()} onOpenFolder={() => commands.current['open-folder']()} />
             )}
           </div>
         </main>
       </div>
-      {dragging && <div className="drop-overlay">Drop a Markdown file to open it</div>}
+      {dragging && <div className="drop-overlay">Drop a Markdown file or folder to open it</div>}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
-function Welcome({ error, onOpen }: { error: string | null; onOpen: () => void }) {
+function Welcome({ error, onOpen, onOpenFolder }: { error: string | null; onOpen: () => void; onOpenFolder: () => void }) {
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="max-w-md text-center">
@@ -300,9 +521,9 @@ function Welcome({ error, onOpen }: { error: string | null; onOpen: () => void }
         <p className="muted mb-6 text-sm">A calm reader for the Markdown your agents write — and a clear view of what they changed.</p>
         <div className="flex justify-center gap-2">
           <Button accent onClick={onOpen} className="h-8 px-3"><FileText size={14} /> Open File…</Button>
-          <Button disabled className="h-8 px-3" title="Arrives in V1"><FolderOpen size={14} /> Open Folder…</Button>
+          <Button onClick={onOpenFolder} className="h-8 px-3"><FolderOpen size={14} /> Open Folder…</Button>
         </div>
-        <p className="muted mt-4 text-xs">or drop a .md file anywhere in this window</p>
+        <p className="muted mt-4 text-xs">or drop a .md file or a folder anywhere in this window · <code>redline plan.md</code> from a terminal</p>
         {error && <p className="mt-4 text-xs" style={{ color: 'var(--rl-red)' }}>{error}</p>}
       </div>
     </div>

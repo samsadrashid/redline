@@ -18,13 +18,13 @@ Free, offline Markdown reader for reviewing AI-written docs. Displays, never edi
 - [x] Checklist: sample file with every element, external edit reload, 5+ page PDF
 
 ## Milestone 2 — V1: see what changed
-- [ ] Change highlights on reload (added/edited tinted + red margin bar, removed marker, fade)
-- [ ] Rendered diff view vs last reload / opened / pinned snapshot; in-memory history
-- [ ] Next/prev change buttons + shortcuts + count
-- [ ] Folder mode: tree, pinned common docs, watcher, changed dots
-- [ ] Relative .md links open in Redline, back/forward
-- [ ] `redline` CLI + menu item to install into PATH
-- [ ] Checklist: script rewrites doc repeatedly; verify highlights, diff, nav, dots; CLI open
+- [x] Change highlights on reload (added/edited tinted + red margin bar, removed marker, fade)
+- [x] Rendered diff view vs last reload / opened / pinned snapshot; in-memory history
+- [x] Next/prev change buttons + shortcuts + count
+- [x] Folder mode: tree, pinned common docs, watcher, changed dots
+- [x] Relative .md links open in Redline, back/forward
+- [x] `redline` CLI + menu item to install into PATH
+- [x] Checklist: script rewrites doc repeatedly; verify highlights, diff, nav, dots; CLI open
 
 ## Milestone 3 — V1.1: review and share
 - [ ] Review mode: select text → margin note; sidecar store in app data; re-anchor; outdated

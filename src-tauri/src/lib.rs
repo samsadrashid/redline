@@ -364,7 +364,11 @@ pub fn run() {
             let paths = urls
                 .iter()
                 .filter_map(|u| u.to_file_path().ok())
-                .map(|p| p.to_string_lossy().to_string())
+                .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+                .map(|p| {
+                    let s = p.to_string_lossy().to_string();
+                    if s.len() > 1 { s.trim_end_matches(['/', '\\']).to_string() } else { s }
+                })
                 .collect();
             deliver_open(_app, paths);
         }

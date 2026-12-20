@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { PageSize } from './export';
 
 export type ThemeChoice = 'auto' | 'light' | 'dark' | 'paper' | 'ink';
@@ -21,7 +21,7 @@ export function useSettings() {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULTS; }
   });
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(s)); }, [s]);
-  const update = (patch: Partial<Settings>) => set(prev => ({ ...prev, ...patch }));
+  const update = useCallback((patch: Partial<Settings>) => set(prev => ({ ...prev, ...patch })), []);
   return [s, update] as const;
 }
 
