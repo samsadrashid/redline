@@ -11,7 +11,15 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Redline", "width": 1200, "height": 820, "minWidth": 640, "minHeight": 420, "dragDropEnabled": true }
+      {
+        "label": "main",
+        "title": "Redline",
+        "width": 1200,
+        "height": 820,
+        "minWidth": 640,
+        "minHeight": 420,
+        "dragDropEnabled": true
+      }
     ],
     "security": {
       "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost"
@@ -20,10 +28,45 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "fileAssociations": [
-      { "ext": ["md", "markdown", "mdown", "mkd"], "name": "Markdown Document", "role": "Viewer", "mimeType": "text/markdown" }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
-    "resources": ["cli/redline"]
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown",
+          "mdown",
+          "mkd"
+        ],
+        "name": "Markdown Document",
+        "role": "Viewer",
+        "mimeType": "text/markdown"
+      }
+    ],
+    "resources": [
+      "cli/redline"
+    ],
+    "macOS": {
+      "dmg": {
+        "background": "../assets/dmg/background.tiff",
+        "windowSize": {
+          "width": 640,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 170,
+          "y": 190
+        },
+        "applicationFolderPosition": {
+          "x": 470,
+          "y": 190
+        }
+      }
+    }
   }
 }
