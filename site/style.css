@@ -180,7 +180,8 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); 
 .dl-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; text-decoration: none; color: var(--fg); font-size: 15px; font-weight: 500; }
 .dl-item .tag { margin-left: auto; }
 a.dl-item:hover { background: var(--subtle); }
-.dl-item.off { color: var(--muted); }
+.dl-item.soon { color: var(--muted); }
+a.dl-item.soon:hover { color: var(--fg); }
 .tag { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--subtle); color: var(--muted); white-space: nowrap; }
 .tag.ok { background: var(--tint); color: var(--red-text); }
 
@@ -208,7 +209,7 @@ a.dl-item:hover { background: var(--subtle); }
 .badge small { display: block; font-size: 12px; font-weight: 500; color: #a3a19a; }
 .badge .bi { width: 28px; height: 28px; flex: none; }
 a.badge:hover { border-color: #55565d; background: #202127; }
-.badge.off { color: #c9c7c1; }
+.badge.soon { color: #c9c7c1; }
 .badge em { position: absolute; top: -10px; right: 12px; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: var(--red); color: #fff; padding: 2px 8px; border-radius: 999px; }
 .foot-note { color: #a3a19a; font-size: 15px; margin: 18px 0 22px; max-width: 520px; }
 .btn-light { background: #fff; color: #111216; border-color: #fff; }
@@ -241,3 +242,16 @@ a.badge:hover { border-color: #55565d; background: #202127; }
 .brand.logo img { width: auto; height: 34px; border-radius: 0; }
 .stage.hero-shot { margin-top: 56px; }
 @media (max-width: 640px) { .hero .lede { font-size: 14px; } .stage.hero-shot { margin-top: 40px; } }
+
+/* CTA hover: a "redline" mark draws under the label, like a review mark on changed text */
+.btn { position: relative; }
+.btn::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: 9px; height: 2px; border-radius: 2px; background: currentColor; opacity: .85; transform: scaleX(0); transform-origin: left; transition: transform .28s cubic-bezier(.2,.7,.2,1); pointer-events: none; }
+.btn-sm::after { left: 14px; right: 14px; bottom: 6px; }
+.btn-ghost::after, .btn-light::after { background: var(--red); opacity: 1; }
+.btn:hover::after, .btn:focus-visible::after { transform: scaleX(1); }
+.btn .ic:last-child:not(:first-child) { transition: transform .2s; }
+.btn:hover .ic:last-child:not(:first-child) { transform: translateX(3px); }
+/* Badges: red change-gutter bar, like Redline marks a changed block */
+a.badge::before { content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--red); transform: scaleY(0); transition: transform .22s cubic-bezier(.2,.7,.2,1); }
+a.badge:hover::before, a.badge:focus-visible::before { transform: scaleY(1); }
+@media (prefers-reduced-motion: reduce) { .btn::after, a.badge::before, .btn .ic { transition: none; } }
