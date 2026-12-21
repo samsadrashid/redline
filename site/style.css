@@ -255,3 +255,9 @@ a.badge:hover { border-color: #55565d; background: #202127; }
 a.badge::before { content: ""; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--red); transform: scaleY(0); transition: transform .22s cubic-bezier(.2,.7,.2,1); }
 a.badge:hover::before, a.badge:focus-visible::before { transform: scaleY(1); }
 @media (prefers-reduced-motion: reduce) { .btn::after, a.badge::before, .btn .ic { transition: none; } }
+
+/* Footer credit with avatar */
+.built { display: inline-flex; align-items: center; gap: 10px; }
+.built img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #fff; }
+.built a { color: var(--red); font-weight: 600; text-decoration: none; }
+.built a:hover { text-decoration: underline; text-underline-offset: 3px; }
