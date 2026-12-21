@@ -273,6 +273,70 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
 }
 
+/// Opens the file in the user's text editor, never in Redline itself (Redline
+/// may be the default .md app). Redline only launches the editor; it never
+/// writes the file. Live reload shows the saved edits.
+#[tauri::command]
+fn open_in_editor(path: String) -> Result<String, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("File not found".into());
+    }
+    editor::open(&p)
+}
+
+mod editor {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    fn ok(c: &mut Command) -> bool {
+        c.stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn open(p: &Path) -> Result<String, String> {
+        // Code editors first, by bundle id; then the system's plain-text editor.
+        const APPS: [(&str, &str); 7] = [
+            ("com.microsoft.VSCode", "Visual Studio Code"),
+            ("com.todesktop.230313mzl4w4u92", "Cursor"),
+            ("dev.zed.Zed", "Zed"),
+            ("com.sublimetext.4", "Sublime Text"),
+            ("com.panic.Nova", "Nova"),
+            ("app.markedit.MarkEdit", "MarkEdit"),
+            ("com.barebones.bbedit", "BBEdit"),
+        ];
+        for (id, name) in APPS {
+            if ok(Command::new("open").arg("-b").arg(id).arg(p)) {
+                return Ok(name.into());
+            }
+        }
+        if ok(Command::new("open").arg("-t").arg(p)) {
+            return Ok("your text editor".into());
+        }
+        Err("No text editor found".into())
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn open(p: &Path) -> Result<String, String> {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        if ok(Command::new("cmd").args(["/C", "code"]).arg(p).creation_flags(NO_WINDOW)) {
+            return Ok("Visual Studio Code".into());
+        }
+        Command::new("notepad").arg(p).spawn().map(|_| "Notepad".into()).map_err(|e| e.to_string())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn open(p: &Path) -> Result<String, String> {
+        for (bin, name) in [("code", "Visual Studio Code"), ("zed", "Zed"), ("subl", "Sublime Text"), ("gnome-text-editor", "Text Editor"), ("gedit", "gedit"), ("kate", "Kate")] {
+            if Command::new(bin).arg(p).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+                return Ok(name.into());
+            }
+        }
+        Err("No text editor found (tried code, zed, subl, gnome-text-editor, gedit, kate)".into())
+    }
+}
+
 /// Install the `redline` shell command. Tries /usr/local/bin, falls back to ~/.local/bin.
 #[tauri::command]
 fn install_cli(app: AppHandle) -> Result<String, String> {
@@ -331,6 +395,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &item("open-file", "Open File…", Some("CmdOrCtrl+O"))?,
             &item("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?,
+            &item("open-in-editor", "Open in Editor", Some("CmdOrCtrl+E"))?,
             &PredefinedMenuItem::separator(app)?,
             &item("export-pdf", "Export PDF…", Some("CmdOrCtrl+P"))?,
             &item("export-docx", "Export Word Document…", Some("CmdOrCtrl+Shift+W"))?,
@@ -432,7 +497,8 @@ pub fn run() {
             print_page,
             save_pdf,
             file_size,
-            install_cli
+            install_cli,
+            open_in_editor
         ])
         .build(tauri::generate_context!())
         .expect("error while building Redline");

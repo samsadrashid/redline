@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, FileText, FolderOpen, GitCompareArrows, MessageSquarePlus, MessageSquareText, PanelLeft, Pin, Search, Settings2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, FileText, FolderOpen, GitCompareArrows, MessageSquarePlus, MessageSquareText, PanelLeft, Pin, Search, Settings2, SquarePen, X } from 'lucide-react';
 import { api, devPoll, isTauri, on, openExternal, pickFile, pickFolder, pickSavePath, type TreeEntry } from '@/lib/api';
 import { renderMarkdown, type Rendered } from '@/lib/markdown';
 import { composeDiff, composeRead, frontMatterHtml } from '@/lib/compose';
@@ -572,11 +572,15 @@ export default function App() {
     'toggle-review': () => { setReviewMode(r => !r); setSelBtn(null); setComposer(null); },
     'export-html': exportHtml,
     'export-docx': exportDocx,
+    'open-in-editor': async () => {
+      if (!path || !isTauri) return;
+      try { notify(`Opened in ${await api.openInEditor(path)}`); } catch (e) { notify(String(e)); }
+    },
   };
   useEffect(() => {
     let un: (() => void) | undefined;
     on<string>('menu', id => commands.current[id]?.()).then(f => (un = f));
-    const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
+    const keys: Record<string, string> = { e: 'open-in-editor', o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
     const shiftKeys: Record<string, string> = { o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html', w: 'export-docx', W: 'export-docx' };
     const kd = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setSearchOpen(false); setSelBtn(null); return; }
@@ -664,6 +668,7 @@ export default function App() {
             </Popover>
           </div>
         )}
+        {isTauri && <Button title="Open in editor (⌘E)" onClick={() => commands.current['open-in-editor']()} disabled={!path}><SquarePen size={15} /></Button>}
         <Button title="Find (⌘F)" onClick={openSearch} disabled={!path}><Search size={15} /></Button>
         <div className="relative">
           <Button title="Export" onClick={() => setExportMenu(o => !o)} disabled={!path} on={exportMenu}><Download size={15} /></Button>

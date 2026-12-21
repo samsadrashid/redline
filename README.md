@@ -42,6 +42,7 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - **Review mode** (⌘⇧R): select text and add a comment in the margin. Notes are stored in Redline's app data folder, keyed by file path, never in the `.md` file. They survive reloads and restarts, follow their text when the file changes, and are listed as *outdated* when their text is gone.
 - **Copy as prompt**: copies all notes for the file as structured Markdown feedback for an AI agent (file name, then each note with its quoted text, heading and comment). **Copy as PR comment** produces a GitHub-ready checklist.
 - **Rich copy**: copying a selection, or a whole section from the outline, gives formatted rich text that pastes cleanly into Slack, Notion, Google Docs and email.
+- **Open in editor** (⌘E): opens the file in VS Code, Cursor, Zed or your text editor. Save there and Redline reloads.
 - **Word export** (⌘⇧W): a `.docx` with headings, lists, tables, highlighted code, links and front matter. Diagrams and images are embedded as pictures; math is written as its TeX source.
 - **Standalone HTML export** (⌘⇧E): one self-contained `.html` file with styles, highlighted code, rendered diagrams, math (as MathML) and images inlined. It has a strict Content Security Policy, so it opens offline and makes no requests.
 
@@ -59,6 +60,7 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 | Back / forward | ⌘⌥← / ⌘⌥→ |
 | Toggle sidebar | ⌘\ |
 | Text size | ⌘= / ⌘- |
+| Open in editor | ⌘E |
 | Export PDF / Word / HTML | ⌘P / ⌘⇧W / ⌘⇧E |
 
 ## Install the `redline` command
