@@ -22,3 +22,12 @@
     });
   });
 })();
+
+// Close the nav download menu on outside click or Escape.
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('details.dl[open]').forEach(function (d) { if (!d.contains(e.target)) d.removeAttribute('open'); });
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.dl[open]').forEach(function (d) { d.removeAttribute('open'); d.querySelector('summary').focus(); });
+});
