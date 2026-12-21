@@ -1,6 +1,6 @@
 [package]
 name = "redline"
-version = "1.2.0"
+version = "1.2.1"
 description = "Redline — a free Markdown reader for reviewing AI-written docs"
 edition = "2021"
 
