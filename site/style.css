@@ -241,7 +241,3 @@ a.badge:hover { border-color: #55565d; background: #202127; }
 .brand.logo img { width: auto; height: 34px; border-radius: 0; }
 .stage.hero-shot { margin-top: 56px; }
 @media (max-width: 640px) { .hero .lede { font-size: 14px; } .stage.hero-shot { margin-top: 40px; } }
-/* footer: full-bleed */
-.foot { padding: 0; margin-top: 0; background: radial-gradient(ellipse 40% 60% at 85% 0%, rgba(231,46,46,.22), transparent 70%), #141519; }
-.foot-card { background: none; border-radius: 0; overflow: visible; padding: clamp(56px, 7vw, 104px) 0 36px; }
-.foot-card::before { content: none; }
