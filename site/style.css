@@ -101,11 +101,7 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); 
   position: relative; margin: 0; padding: clamp(18px, 4vw, 48px);
   border-radius: calc(var(--radius) + 8px); overflow: hidden; isolation: isolate;
   border: 1px solid var(--border);
-  background:
-    radial-gradient(ellipse 52% 62% at 50% 40%, var(--stage-c) 25%, transparent 80%),
-    linear-gradient(180deg, var(--stage-c) 0%, transparent 40%),
-    repeating-linear-gradient(90deg, var(--stage-a) 0 26px, var(--stage-b) 26px 44px, var(--stage-a) 44px 58px, var(--stage-b) 58px 90px, var(--stage-a) 90px 104px, var(--stage-b) 104px 132px),
-    var(--stage-c);
+  background: url("img/stage-pixels.svg") center / 100% 100% no-repeat, var(--stage-c);
 }
 
 .stage .shot { position: relative; }
