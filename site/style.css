@@ -239,3 +239,9 @@ a.badge:hover { border-color: #55565d; background: #202127; }
 .foot-legal { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 48px; padding-top: 24px; border-top: 1px solid #2b2c31; color: #8d8b85; font-size: 14px; }
 
 .brand.logo img { width: auto; height: 34px; border-radius: 0; }
+.stage.hero-shot { margin-top: 56px; }
+@media (max-width: 640px) { .hero .lede { font-size: 14px; } .stage.hero-shot { margin-top: 40px; } }
+/* footer: full-bleed */
+.foot { padding: 0; margin-top: 0; background: radial-gradient(ellipse 40% 60% at 85% 0%, rgba(231,46,46,.22), transparent 70%), #141519; }
+.foot-card { background: none; border-radius: 0; overflow: visible; padding: clamp(56px, 7vw, 104px) 0 36px; }
+.foot-card::before { content: none; }
