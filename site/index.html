@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Redline: a free, offline Markdown reader for reviewing AI-written docs</title>
 <meta name="description" content="Redline is a free, fast, offline Markdown reader for reviewing AI-written docs. See exactly what changed each time an agent saves a file.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="img/app-icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -16,16 +17,18 @@
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="#top" aria-label="Redline home">
-      <picture>
-        <source srcset="img/icon-dark.svg" media="(prefers-color-scheme: dark)">
-        <img src="img/icon-light.svg" alt="" width="28" height="28">
-      </picture>
+      <img class="only-light" src="img/icon-light.svg" alt="" width="28" height="28">
+<img class="only-dark" aria-hidden="true" src="img/icon-dark.svg" alt="" width="28" height="28">
       <span>Redline</span>
     </a>
     <nav aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#privacy">Privacy</a>
       <a href="#cli">CLI</a>
+      <div class="theme-toggle" role="group" aria-label="Colour theme">
+        <button type="button" data-set-theme="light" aria-label="Light theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button type="button" data-set-theme="dark" aria-label="Dark theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+      </div>
       <a href="#download" class="btn btn-sm">Download</a>
     </nav>
   </div>
@@ -35,10 +38,8 @@
   <section class="hero" id="top">
     <div class="wrap">
       <h1 class="lockup">
-        <picture>
-          <source srcset="img/lockup-dark.svg" media="(prefers-color-scheme: dark)">
-          <img src="img/lockup-light.svg" alt="Redline" width="603" height="228">
-        </picture>
+        <img class="only-light" src="img/lockup-light.svg" alt="Redline" width="603" height="228">
+<img class="only-dark" src="img/lockup-dark.svg" alt="Redline" width="603" height="228">
       </h1>
       <p class="tagline">A free, fast, offline Markdown reader for reviewing <span class="mark">AI-written docs</span>.</p>
       <p class="lede">Agents like Claude Code and Cursor constantly write and rewrite plans, specs, PRDs and READMEs. Redline makes those files pleasant to read and, above all, shows you exactly what changed each time an agent saves one.</p>
@@ -47,9 +48,7 @@
         <a class="btn btn-ghost" href="https://github.com/samsadrashid/redline">View on GitHub</a>
       </div>
       <p class="fine">Free forever. No accounts, no servers, no telemetry.</p>
-      <figure class="shot hero-shot">
-        <img src="img/reader.png" width="1600" height="1093" alt="Redline window showing a Markdown document with an outline sidebar on the left and rendered headings, lists and code in the reader.">
-      </figure>
+      <figure class="stage hero-shot"><div class="shot"><img src="img/reader.png" width="1600" height="1093" alt="Redline window showing a Markdown document with an outline sidebar on the left and rendered headings, lists and code in the reader."></div></figure>
     </div>
   </section>
 
@@ -65,7 +64,7 @@
           <li><strong>Project folder mode</strong>: README, PRD, SPEC, PLAN and friends pinned to the top; a red dot marks files that changed since you last looked.</li>
         </ul>
       </div>
-      <figure class="shot"><img src="img/changes.png" width="1600" height="1093" loading="lazy" alt="Redline showing changed blocks tinted red with red margin bars, and the diff view of added and removed content."></figure>
+      <figure class="stage"><div class="shot"><img src="img/changes.png" width="1600" height="1093" loading="lazy" alt="Redline showing changed blocks tinted red with red margin bars, and the diff view of added and removed content."></div></figure>
     </div>
   </section>
 
@@ -81,7 +80,7 @@
           <li><strong>Rich copy</strong> that pastes cleanly into Slack, Notion, Google Docs and email.</li>
         </ul>
       </div>
-      <figure class="shot"><img src="img/review.png" width="1600" height="1093" loading="lazy" alt="Redline in review mode with comment cards in the right margin, each linked to highlighted text in the document."></figure>
+      <figure class="stage"><div class="shot"><img src="img/review.png" width="1600" height="1093" loading="lazy" alt="Redline in review mode with comment cards in the right margin, each linked to highlighted text in the document."></div></figure>
     </div>
   </section>
 
@@ -160,10 +159,8 @@
 <footer class="foot">
   <div class="wrap foot-in">
     <span class="brand small">
-      <picture>
-        <source srcset="img/icon-dark.svg" media="(prefers-color-scheme: dark)">
-        <img src="img/icon-light.svg" alt="" width="20" height="20">
-      </picture>
+      <img class="only-light" src="img/icon-light.svg" alt="" width="20" height="20">
+<img class="only-dark" aria-hidden="true" src="img/icon-dark.svg" alt="" width="20" height="20">
       Redline
     </span>
     <span>Free, offline Markdown reader. Built with Tauri.</span>
