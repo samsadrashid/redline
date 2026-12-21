@@ -187,9 +187,85 @@ fn write_export(path: String, contents: String) -> Result<(), String> {
     std::fs::write(p, contents).map_err(|e| e.to_string())
 }
 
+/// Write a binary export (e.g. .docx, .pdf) sent as base64. Same Markdown guard as write_export.
+#[tauri::command]
+fn write_export_bytes(path: String, base64_data: String) -> Result<(), String> {
+    use base64::Engine;
+    let p = Path::new(&path);
+    if is_markdown(p) {
+        return Err("Redline never writes Markdown files".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    std::fs::write(p, bytes).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn take_pending_open(state: State<AppState>) -> Vec<String> {
     std::mem::take(&mut *state.pending_open.lock().unwrap())
+}
+
+/// Size of a file in bytes, or 0 if it does not exist yet (used to wait for a PDF to finish).
+#[tauri::command]
+fn file_size(path: String) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Save the current page straight to a PDF file, without the print dialog.
+/// macOS only (WebKit print operation in "save" mode); other platforms use the print dialog.
+#[tauri::command]
+fn save_pdf(window: tauri::WebviewWindow, path: String, page_w_mm: f64, page_h_mm: f64) -> Result<(), String> {
+    if is_markdown(Path::new(&path)) {
+        return Err("Redline never writes Markdown files".into());
+    }
+    let _ = std::fs::remove_file(&path);
+    #[cfg(target_os = "macos")]
+    {
+        window
+            .with_webview(move |wv| unsafe { mac_pdf::save(wv.inner(), wv.ns_window(), &path, page_w_mm, page_h_mm) })
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, page_w_mm, page_h_mm);
+        Err("unsupported".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_pdf {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintSaveJob, NSWindow};
+    use objc2_foundation::{NSSize, NSString, NSURL};
+    use objc2_web_kit::WKWebView;
+
+    pub unsafe fn save(webview: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void, path: &str, w_mm: f64, h_mm: f64) {
+        let view = &*(webview as *const WKWebView);
+        let window = &*(ns_window as *const NSWindow);
+        let pt = |mm: f64| mm * 72.0 / 25.4;
+        let info: Retained<NSPrintInfo> = NSPrintInfo::new();
+        info.setPaperSize(NSSize::new(pt(w_mm), pt(h_mm)));
+        info.setTopMargin(0.0);
+        info.setBottomMargin(0.0);
+        info.setLeftMargin(0.0);
+        info.setRightMargin(0.0);
+        info.setVerticallyCentered(false);
+        info.setHorizontallyCentered(false);
+        info.setJobDisposition(NSPrintSaveJob);
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let dict = info.dictionary();
+        dict.setObject_forKey(&*(Retained::as_ptr(&url) as *const AnyObject), &*(NSPrintJobSavingURL as *const _ as *const objc2_foundation::NSString as *const _));
+        let op = view.printOperationWithPrintInfo(&info);
+        op.setShowsPrintPanel(false);
+        op.setShowsProgressPanel(false);
+        // WebKit needs the print view to have a real frame, or pages come out blank.
+        if let Some(v) = op.view() {
+            v.setFrame(view.frame());
+        }
+        op.runOperationModalForWindow_delegate_didRunSelector_contextInfo(window, None, None, std::ptr::null_mut());
+    }
 }
 
 #[tauri::command]
@@ -257,6 +333,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?,
             &PredefinedMenuItem::separator(app)?,
             &item("export-pdf", "Export PDF…", Some("CmdOrCtrl+P"))?,
+            &item("export-docx", "Export Word Document…", Some("CmdOrCtrl+Shift+W"))?,
             &item("export-html", "Export Standalone HTML…", Some("CmdOrCtrl+Shift+E"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
@@ -350,8 +427,11 @@ pub fn run() {
             load_notes,
             save_notes,
             write_export,
+            write_export_bytes,
             take_pending_open,
             print_page,
+            save_pdf,
+            file_size,
             install_cli
         ])
         .build(tauri::generate_context!())
@@ -390,5 +470,12 @@ mod tests {
         }
         let ok = dir.join("ok.html");
         assert!(write_export(ok.to_string_lossy().into(), "<p>x</p>".into()).is_ok());
+        for bad in ["n.md", "n.markdown"] {
+            let p = dir.join(bad);
+            assert!(write_export_bytes(p.to_string_lossy().into(), "eA==".into()).is_err());
+        }
+        let docx = dir.join("out.docx");
+        assert!(write_export_bytes(docx.to_string_lossy().into(), "eA==".into()).is_ok());
+        assert_eq!(std::fs::read(&docx).unwrap(), b"x");
     }
 }

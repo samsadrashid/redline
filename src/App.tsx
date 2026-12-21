@@ -7,7 +7,14 @@ import { diffBlocks, type DiffEntry } from '@/lib/diff';
 import { buildTextIndex, findAll, headingBefore, offsetsOf, rangeFor, renderMermaid, scrollRangeIntoView, setHighlight, styledHtml, writeRichClipboard, type TextIndex } from '@/lib/dom';
 import { anchorNote, newNote, notesAsPrComment, notesAsPrompt, type Note } from '@/lib/notes';
 import { NotesRail, type PlacedNote } from '@/components/Notes';
-import { buildStandaloneHtml, paginate, type PageSize } from '@/lib/export';
+import { buildStandaloneHtml, paginate, PAGE_SIZES, type PageSize } from '@/lib/export';
+
+async function blobToBase64(b: Blob): Promise<string> {
+  const bytes = new Uint8Array(await b.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 import { basename, dirname } from '@/lib/paths';
 import { isDarkTheme, resolveTheme, useSettings, useSystemDark, type ThemeChoice } from '@/lib/settings';
 import { Sidebar, pinnedDocs, type HeadingItem } from '@/components/Sidebar';
@@ -324,9 +331,34 @@ export default function App() {
   const exportPdf = async () => {
     if (!article.current || !path) return;
     document.getElementById('rl-print-host')?.remove();
-    const host = paginate(article.current, settings.pageSize as PageSize, settings.pageNumbers, settings.fontSize);
-    window.addEventListener('afterprint', () => host.remove(), { once: true });
+    const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
+    // On macOS save straight to a file; elsewhere fall back to the system print dialog.
+    let target: string | null = null;
+    if (isTauri && isMac) {
+      target = await pickSavePath(`${dirname(path)}/${basename(path).replace(/\.[^.]+$/, '')}.pdf`, 'pdf');
+      if (!target) return;
+    }
+    const size = settings.pageSize as PageSize;
+    const host = paginate(article.current, size, settings.pageNumbers, settings.fontSize);
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (target) {
+      notify('Saving PDF…');
+      try {
+        await api.savePdf(target, PAGE_SIZES[size].w, PAGE_SIZES[size].h);
+        // The print job finishes in the background: wait until the file stops growing.
+        let last = -1;
+        for (let i = 0; i < 200; i++) {
+          await new Promise(r => setTimeout(r, 150));
+          const n = await api.fileSize(target);
+          if (n > 0 && n === last) break;
+          last = n;
+        }
+        notify(last > 0 ? `Exported ${basename(target)}` : 'PDF export failed');
+      } catch (e) { notify(`PDF export failed: ${e}`); }
+      host.remove();
+      return;
+    }
+    window.addEventListener('afterprint', () => host.remove(), { once: true });
     await api.print();
   };
 
@@ -496,6 +528,28 @@ export default function App() {
     if (!target) return;
     try { await api.writeExport(target, html); notify(`Exported ${basename(target)}`); } catch (e) { notify(String(e)); }
   };
+  // ---------- Word (.docx) ----------
+  const exportDocx = async () => {
+    if (!article.current || !path) return;
+    const name = basename(path).replace(/\.[^.]+$/, '');
+    const title = article.current.querySelector('h1')?.textContent?.trim() || name;
+    let target: string | null = null;
+    if (isTauri) { target = await pickSavePath(`${dirname(path)}/${name}.docx`, 'docx'); if (!target) return; }
+    notify('Building Word document…');
+    try {
+      const { buildDocx } = await import('@/lib/docx');
+      const blob = await buildDocx(article.current, title);
+      if (!target) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${name}.docx`;
+        a.click();
+        return;
+      }
+      await api.writeExportBytes(target, await blobToBase64(blob));
+      notify(`Exported ${basename(target)}`);
+    } catch (e) { notify(`Word export failed: ${e}`); }
+  };
   const [exportMenu, setExportMenu] = useState(false);
   const closeExportMenu = useCallback(() => setExportMenu(false), []);
 
@@ -517,12 +571,13 @@ export default function App() {
     'install-cli': installCli,
     'toggle-review': () => { setReviewMode(r => !r); setSelBtn(null); setComposer(null); },
     'export-html': exportHtml,
+    'export-docx': exportDocx,
   };
   useEffect(() => {
     let un: (() => void) | undefined;
     on<string>('menu', id => commands.current[id]?.()).then(f => (un = f));
     const keys: Record<string, string> = { o: 'open-file', p: 'export-pdf', f: 'find', '\\': 'toggle-sidebar', '=': 'zoom-in', '-': 'zoom-out', d: 'toggle-diff', ']': 'next-change', '[': 'prev-change' };
-    const shiftKeys: Record<string, string> = { o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html' };
+    const shiftKeys: Record<string, string> = { o: 'open-folder', O: 'open-folder', r: 'toggle-review', R: 'toggle-review', e: 'export-html', E: 'export-html', w: 'export-docx', W: 'export-docx' };
     const kd = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setSearchOpen(false); setSelBtn(null); return; }
       const inField = (e.target as HTMLElement)?.closest?.('input, textarea');
@@ -614,6 +669,7 @@ export default function App() {
           <Button title="Export" onClick={() => setExportMenu(o => !o)} disabled={!path} on={exportMenu}><Download size={15} /></Button>
           <Popover open={exportMenu} onClose={closeExportMenu} className="right-0 top-9 w-[250px] p-1 text-[13px]">
             <MenuItem hint="⌘P" onClick={() => { setExportMenu(false); exportPdf(); }}>Export PDF…</MenuItem>
+            <MenuItem hint="⌘⇧W" onClick={() => { setExportMenu(false); exportDocx(); }}>Export Word document…</MenuItem>
             <MenuItem hint="⌘⇧E" onClick={() => { setExportMenu(false); exportHtml(); }}>Export standalone HTML…</MenuItem>
           </Popover>
         </div>
