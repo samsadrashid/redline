@@ -211,14 +211,154 @@ fn write_export(path: String, contents: String) -> Result<(), String> {
     std::fs::write(p, contents).map_err(|e| e.to_string())
 }
 
+/// Write a binary export (e.g. .docx, .pdf) sent as base64. Same Markdown guard as write_export.
+#[tauri::command]
+fn write_export_bytes(path: String, base64_data: String) -> Result<(), String> {
+    use base64::Engine;
+    let p = Path::new(&path);
+    if is_markdown(p) {
+        return Err("Redline never writes Markdown files".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64_data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    std::fs::write(p, bytes).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn take_pending_open(state: State<AppState>) -> Vec<String> {
     std::mem::take(&mut *state.pending_open.lock().unwrap())
 }
 
+/// Size of a file in bytes, or 0 if it does not exist yet (used to wait for a PDF to finish).
+#[tauri::command]
+fn file_size(path: String) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Save the current page straight to a PDF file, without the print dialog.
+/// macOS only (WebKit print operation in "save" mode); other platforms use the print dialog.
+#[tauri::command]
+fn save_pdf(window: tauri::WebviewWindow, path: String, page_w_mm: f64, page_h_mm: f64) -> Result<(), String> {
+    if is_markdown(Path::new(&path)) {
+        return Err("Redline never writes Markdown files".into());
+    }
+    let _ = std::fs::remove_file(&path);
+    #[cfg(target_os = "macos")]
+    {
+        window
+            .with_webview(move |wv| unsafe { mac_pdf::save(wv.inner(), wv.ns_window(), &path, page_w_mm, page_h_mm) })
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, page_w_mm, page_h_mm);
+        Err("unsupported".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_pdf {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintSaveJob, NSWindow};
+    use objc2_foundation::{NSSize, NSString, NSURL};
+    use objc2_web_kit::WKWebView;
+
+    pub unsafe fn save(webview: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void, path: &str, w_mm: f64, h_mm: f64) {
+        let view = &*(webview as *const WKWebView);
+        let window = &*(ns_window as *const NSWindow);
+        let pt = |mm: f64| mm * 72.0 / 25.4;
+        let info: Retained<NSPrintInfo> = NSPrintInfo::new();
+        info.setPaperSize(NSSize::new(pt(w_mm), pt(h_mm)));
+        info.setTopMargin(0.0);
+        info.setBottomMargin(0.0);
+        info.setLeftMargin(0.0);
+        info.setRightMargin(0.0);
+        info.setVerticallyCentered(false);
+        info.setHorizontallyCentered(false);
+        info.setJobDisposition(NSPrintSaveJob);
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        let dict = info.dictionary();
+        dict.setObject_forKey(&*(Retained::as_ptr(&url) as *const AnyObject), &*(NSPrintJobSavingURL as *const _ as *const objc2_foundation::NSString as *const _));
+        let op = view.printOperationWithPrintInfo(&info);
+        op.setShowsPrintPanel(false);
+        op.setShowsProgressPanel(false);
+        // WebKit needs the print view to have a real frame, or pages come out blank.
+        if let Some(v) = op.view() {
+            v.setFrame(view.frame());
+        }
+        op.runOperationModalForWindow_delegate_didRunSelector_contextInfo(window, None, None, std::ptr::null_mut());
+    }
+}
+
 #[tauri::command]
 fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
+}
+
+/// Opens the file in the user's text editor, never in Redline itself (Redline
+/// may be the default .md app). Redline only launches the editor; it never
+/// writes the file. Live reload shows the saved edits.
+#[tauri::command]
+fn open_in_editor(path: String) -> Result<String, String> {
+    let p = PathBuf::from(&path);
+    if !p.is_file() {
+        return Err("File not found".into());
+    }
+    editor::open(&p)
+}
+
+mod editor {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    fn ok(c: &mut Command) -> bool {
+        c.stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn open(p: &Path) -> Result<String, String> {
+        // Code editors first, by bundle id; then the system's plain-text editor.
+        const APPS: [(&str, &str); 7] = [
+            ("com.microsoft.VSCode", "Visual Studio Code"),
+            ("com.todesktop.230313mzl4w4u92", "Cursor"),
+            ("dev.zed.Zed", "Zed"),
+            ("com.sublimetext.4", "Sublime Text"),
+            ("com.panic.Nova", "Nova"),
+            ("app.markedit.MarkEdit", "MarkEdit"),
+            ("com.barebones.bbedit", "BBEdit"),
+        ];
+        for (id, name) in APPS {
+            if ok(Command::new("open").arg("-b").arg(id).arg(p)) {
+                return Ok(name.into());
+            }
+        }
+        if ok(Command::new("open").arg("-t").arg(p)) {
+            return Ok("your text editor".into());
+        }
+        Err("No text editor found".into())
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn open(p: &Path) -> Result<String, String> {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        if ok(Command::new("cmd").args(["/C", "code"]).arg(p).creation_flags(NO_WINDOW)) {
+            return Ok("Visual Studio Code".into());
+        }
+        Command::new("notepad").arg(p).spawn().map(|_| "Notepad".into()).map_err(|e| e.to_string())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn open(p: &Path) -> Result<String, String> {
+        for (bin, name) in [("code", "Visual Studio Code"), ("zed", "Zed"), ("subl", "Sublime Text"), ("gnome-text-editor", "Text Editor"), ("gedit", "gedit"), ("kate", "Kate")] {
+            if Command::new(bin).arg(p).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+                return Ok(name.into());
+            }
+        }
+        Err("No text editor found (tried code, zed, subl, gnome-text-editor, gedit, kate)".into())
+    }
 }
 
 /// Install the `redline` command. Returns a message for the user.
@@ -363,8 +503,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &item("open-file", "Open File…", Some("CmdOrCtrl+O"))?,
             &item("open-folder", "Open Folder…", Some("CmdOrCtrl+Shift+O"))?,
+            &item("open-in-editor", "Open in Editor", Some("CmdOrCtrl+E"))?,
             &sep()?,
             &item("export-pdf", "Export PDF…", Some("CmdOrCtrl+P"))?,
+            &item("export-docx", "Export Word Document…", Some("CmdOrCtrl+Shift+W"))?,
             &item("export-html", "Export Standalone HTML…", Some("CmdOrCtrl+Shift+E"))?,
             &sep()?,
         ],
@@ -510,9 +652,13 @@ pub fn run() {
             load_notes,
             save_notes,
             write_export,
+            write_export_bytes,
             take_pending_open,
             print_page,
-            install_cli
+            save_pdf,
+            file_size,
+            install_cli,
+            open_in_editor
         ])
         .build(tauri::generate_context!())
         .expect("error while building Redline");
@@ -550,6 +696,13 @@ mod tests {
         }
         let ok = dir.join("ok.html");
         assert!(write_export(ok.to_string_lossy().into(), "<p>x</p>".into()).is_ok());
+        for bad in ["n.md", "n.markdown"] {
+            let p = dir.join(bad);
+            assert!(write_export_bytes(p.to_string_lossy().into(), "eA==".into()).is_err());
+        }
+        let docx = dir.join("out.docx");
+        assert!(write_export_bytes(docx.to_string_lossy().into(), "eA==".into()).is_ok());
+        assert_eq!(std::fs::read(&docx).unwrap(), b"x");
     }
 
     #[test]

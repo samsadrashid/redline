@@ -11,7 +11,6 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - Safe: untrusted Markdown is sanitised; raw `<script>`, event handlers and `javascript:` links are stripped.
 
 ![Redline reading a document](docs/screenshots/reader.png)
-<!-- screenshot placeholder: reader view, light theme -->
 
 ## Features
 
@@ -27,7 +26,7 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - Outline sidebar: click to jump, the current section is highlighted.
 - Find in document (⌘F) with a match count and next/previous.
 - Themes: Light, Dark, Auto (follows the system), plus two reading themes, **Paper** (warm, serif) and **Ink** (deep blue-black, serif). Adjustable font size and reading width.
-- Paginated PDF export: A4 or Letter pages, optional page numbers, and code blocks, images and diagrams kept whole where possible.
+- Paginated PDF export (⌘P): A4 or Letter pages, optional page numbers, and code blocks, images and diagrams kept whole where possible. On macOS it saves straight to a file; elsewhere it opens the print dialog.
 
 ### See what changed (V1)
 - **Change highlights**: when a file changes on disk, the blocks that were added or edited flash with a red tint and keep a red bar in the margin. Removed content is marked with a dashed red line.
@@ -38,16 +37,16 @@ Your editor or agent writes. Redline displays, organises and helps you review. I
 - `redline` command: `redline plan.md` or `redline ./docs` opens the file or folder.
 
 ![Change highlights and diff view](docs/screenshots/changes.png)
-<!-- screenshot placeholder: change highlight + diff view -->
 
 ### Review and share (V1.1)
 - **Review mode** (⌘⇧R): select text and add a comment in the margin. Notes are stored in Redline's app data folder, keyed by file path, never in the `.md` file. They survive reloads and restarts, follow their text when the file changes, and are listed as *outdated* when their text is gone.
 - **Copy as prompt**: copies all notes for the file as structured Markdown feedback for an AI agent (file name, then each note with its quoted text, heading and comment). **Copy as PR comment** produces a GitHub-ready checklist.
 - **Rich copy**: copying a selection, or a whole section from the outline, gives formatted rich text that pastes cleanly into Slack, Notion, Google Docs and email.
+- **Open in editor** (⌘E): opens the file in VS Code, Cursor, Zed or your text editor. Save there and Redline reloads.
+- **Word export** (⌘⇧W): a `.docx` with headings, lists, tables, highlighted code, links and front matter. Diagrams and images are embedded as pictures; math is written as its TeX source.
 - **Standalone HTML export** (⌘⇧E): one self-contained `.html` file with styles, highlighted code, rendered diagrams, math (as MathML) and images inlined. It has a strict Content Security Policy, so it opens offline and makes no requests.
 
 ![Review notes in the margin](docs/screenshots/review.png)
-<!-- screenshot placeholder: review mode with margin notes -->
 
 ## Keyboard shortcuts
 
@@ -63,7 +62,8 @@ On Windows and Linux use **Ctrl** for ⌘, **Alt** for ⌥ and **Shift** for ⇧
 | Back / forward | ⌘⌥← / ⌘⌥→ |
 | Toggle sidebar | ⌘\ |
 | Text size | ⌘= / ⌘- |
-| Export PDF / HTML | ⌘P / ⌘⇧E |
+| Open in editor | ⌘E |
+| Export PDF / Word / HTML | ⌘P / ⌘⇧W / ⌘⇧E |
 
 ## Install the `redline` command
 
@@ -190,6 +190,7 @@ src/                 React + TypeScript UI
   lib/compose.ts     read-mode highlights and the rendered diff view
   lib/notes.ts       note anchoring, Copy as prompt / PR comment
   lib/export.ts      PDF pagination and standalone HTML
+  lib/docx.ts        Word (.docx) export
   lib/dom.ts         text index, search highlights, Mermaid, rich copy
 src-tauri/           Rust backend: read-only file access, notify watcher, sidecar notes, menus, CLI install
 assets/logo/         logo SVGs from the Figma "Redline logo" frame (icons, lockups, macOS app icon)

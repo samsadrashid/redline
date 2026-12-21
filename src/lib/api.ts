@@ -38,9 +38,13 @@ export const api = {
     return Promise.resolve();
   },
   writeExport: (path: string, contents: string) => invoke('write_export', { path, contents }),
+  writeExportBytes: (path: string, base64Data: string) => invoke('write_export_bytes', { path, base64Data }),
   takePendingOpen: () => (isTauri ? invoke<string[]>('take_pending_open') : Promise.resolve([] as string[])),
+  savePdf: (path: string, pageWMm: number, pageHMm: number) => invoke('save_pdf', { path, pageWMm, pageHMm }),
+  fileSize: (path: string) => invoke<number>('file_size', { path }),
   print: () => (isTauri ? invoke('print_page') : Promise.resolve(window.print())),
   installCli: () => invoke<string>('install_cli'),
+  openInEditor: (path: string) => invoke<string>('open_in_editor', { path }),
 };
 
 /** Subscribe to backend events. Dev fallback polls mtimes for fs-change. */
