@@ -181,7 +181,6 @@ kbd { display: inline-block; padding: 1px 6px; border: 1px solid var(--border); 
 .dl-item .tag { margin-left: auto; }
 a.dl-item:hover { background: var(--subtle); }
 .dl-item.soon { color: var(--muted); }
-a.dl-item.soon:hover { color: var(--fg); }
 .tag { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--subtle); color: var(--muted); white-space: nowrap; }
 .tag.ok { background: var(--tint); color: var(--red-text); }
 
@@ -261,3 +260,7 @@ a.badge:hover::before, a.badge:focus-visible::before { transform: scaleY(1); }
 .built img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #fff; }
 .built a { color: var(--red); font-weight: 600; text-decoration: none; }
 .built a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.dl-note { margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+/* keep the macOS item in the download menu on phones, where other nav links are hidden */
+.nav nav a.dl-item { display: flex; color: var(--fg); }
