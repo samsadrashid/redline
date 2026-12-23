@@ -55,7 +55,7 @@
       <div class="ctas" id="download">
         <a class="btn" href="Redline.dmg" download><svg class="ic" aria-hidden="true"><use href="#i-apple"/></svg>Download for macOS</a>
       </div>
-      <p class="dl-note">For Macs with Apple Silicon</p>
+      <p class="dl-note">For Macs with Apple Silicon · <a href="#open-on-mac">How to open it</a></p>
       <figure class="stage hero-shot"><div class="shot"><img src="img/reader.png" width="1600" height="1093" alt="Redline window showing a Markdown document with an outline sidebar on the left and rendered headings, lists and code in the reader."></div></figure>
     </div>
   </section>
@@ -157,7 +157,7 @@
         <div class="ctas">
           <a class="btn" href="Redline.dmg" download><svg class="ic" aria-hidden="true"><use href="#i-apple"/></svg>Download for macOS</a>
         </div>
-      <p class="dl-note">For Macs with Apple Silicon</p>
+      <p class="dl-note">For Macs with Apple Silicon · <a href="#open-on-mac">How to open it</a></p>
       </div>
     </div>
   </section>
@@ -168,6 +168,15 @@
         <h2>Questions, answered.</h2>
       </div>
       <div class="faq-list">
+        <details class="faq-item" id="open-on-mac" open><summary>How do I open Redline the first time on macOS?<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <p>Redline isn't notarized by Apple yet, so macOS blocks it the first time. You only need to do this once per download:</p>
+          <ol>
+            <li>Open <strong>Redline.dmg</strong> and drag Redline into Applications.</li>
+            <li>Open Redline. When macOS says it can't verify the app, click <strong>Done</strong>, not Move to Trash.</li>
+            <li>Go to <strong>System Settings › Privacy &amp; Security</strong>, scroll down to Security and click <strong>Open Anyway</strong> next to Redline.</li>
+            <li>Confirm with <strong>Open Anyway</strong> and your Mac password or Touch ID.</li>
+          </ol>
+        </details>
         <details class="faq-item"><summary>Is Redline free?<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Yes, free forever: no accounts, no servers, no paid APIs and no telemetry.</p></details>
         <details class="faq-item"><summary>Does Redline change my Markdown files?<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Never. Your editor or agent writes; Redline only displays, organises and helps you review. Review notes are stored in Redline's app data folder, keyed by file path, never in the .md file.</p></details>
         <details class="faq-item"><summary>Does it need an internet connection?<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>No. Redline makes no network calls at runtime, and remote images stay blocked unless you allow them.</p></details>

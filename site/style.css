@@ -262,3 +262,9 @@ a.badge:hover::before, a.badge:focus-visible::before { transform: scaleY(1); }
 .dl-note { margin: 14px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
 /* keep the macOS item in the download menu on phones, where other nav links are hidden */
 .nav nav a.dl-item { display: flex; color: var(--fg); }
+.dl-note a { color: var(--fg); text-underline-offset: 3px; }
+.dl-note a:hover { color: var(--red-text); }
+#open-on-mac { scroll-margin-top: 88px; }
+.faq-item ol { margin: 0; padding: 0 22px 20px 42px; color: var(--muted); display: grid; gap: 8px; }
+.faq-item ol strong { color: var(--fg); font-weight: 600; }
+.faq-item p:has(+ ol) { padding-bottom: 12px; }
