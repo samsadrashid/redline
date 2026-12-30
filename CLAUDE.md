@@ -19,4 +19,5 @@
 - `pnpm tauri dev` — run app
 - `pnpm build` — typecheck + build frontend
 - `pnpm test` — vitest unit tests
-- `pnpm tauri build` — bundle .app/.dmg
+- `pnpm tauri build` — bundle the app
+- `pnpm dmg` — app + macOS installer (`scripts/dmg/`: copies from the `mac-dmg` skill, only `brand.env` is ours)

@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "tauri": "tauri",
-    "dmg": "pnpm tauri build --bundles app && scripts/make-dmg.sh src-tauri/target/release/bundle/macos/Redline.app src-tauri/target/release/bundle/dmg/Redline_${npm_package_version}_aarch64.dmg"
+    "dmg": "pnpm tauri build --bundles app && mkdir -p src-tauri/target/release/bundle/dmg && scripts/dmg/make-dmg.sh src-tauri/target/release/bundle/macos/Redline.app src-tauri/target/release/bundle/dmg/Redline_${npm_package_version}_aarch64.dmg scripts/dmg/brand.env"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

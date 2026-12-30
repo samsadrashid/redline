@@ -95,7 +95,7 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
-The bundle is written to `src-tauri/target/release/bundle/` (`.app` and `.dmg` on macOS).
+The bundle is written to `src-tauri/target/release/bundle/` (`.app` on macOS). For the macOS installer, run `pnpm dmg` (needs Google Chrome).
 
 Other commands:
 
